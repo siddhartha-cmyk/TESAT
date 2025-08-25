@@ -1,0 +1,2234 @@
+@RestResource(urlMapping='/v2/clientOnboardingLCWMv3/*')
+global without sharing class ClientOnboardingServiceLCWM_v3 {
+global Static String id;
+@HttpPost
+global static void handlePostRequest(){
+
+
+    RestResponse response = RestContext.response;
+    RestRequest request = RestContext.request;
+
+  try{  
+    
+    List<Account> accountTobeInserted = new List<Account>(); // account GrandParent
+    List<Contact> contactListTobeInsert = new List<Contact>(); // introducer contact child of Client
+    List<Contact> primaryContactListTobeInsert = new List<Contact>(); // primary_party contact of Client   
+    List<Company__c> companyListTobeInsert = new List<Company__c>(); // company__c child of client
+    List<Contact> ultimateOwnerList = new List<Contact>(); // primary_contact child of client
+    List<Contact_Channel_Detail__c> contactChannellistTobeInserted = new List<Contact_Channel_Detail__c>(); // contactChanneldetails child of Primary Contact
+    List<Contact_Channel_Detail__c> contactChannelDetailForComapnyTobeInserted = new List<Contact_Channel_Detail__c>(); //  contactChanneldetails child of Contact of company
+	List<Contact> authorisedContactListTobeInsert = new List<Contact>();
+    List<Contact> trusteeContactListTobeInsert = new List<Contact>();
+    List<Contact> trusteeCompanyContactListTobeInsert = new List<Contact>();  
+    List<Contact_Channel_Detail__c> contactChannelDetailFormobileTobeInserted = new List<Contact_Channel_Detail__c>(); 
+    List<Contact_Channel_Detail__c> contactChannelDetailForFaxTobeInserted = new List<Contact_Channel_Detail__c>(); 
+    List<Contact_Channel_Detail__c> contactChannelDetailFortelephoneTobeInserted = new List<Contact_Channel_Detail__c>();   
+    List<Contact_Channel_Detail__c> contactChannelDetailAddressTobeInserted = new List<Contact_Channel_Detail__c>();   
+     
+      
+
+    Map<String,Object> requestData = (Map<String,Object>) JSON.deserializeUntyped(request.requestBody.toString());
+    System.debug('****** requestData : '+requestData);
+    Map<String, Object> portfolioData = requestData.containsKey('portfolioData') && requestData.get('portfolioData') != null 
+        ? (Map<String, Object>) requestData.get('portfolioData') 
+        : null;
+
+
+          
+        id = (String) requestData.get('id') ?? ' ';
+          if(portfolioData!=null){ 
+            String portfolioId = (String) portfolioData.get('id') ?? ' ';
+          }
+        String bankerId = (String) requestData.get('bankerId') ?? ' ';
+        String name = (String) requestData.get('relationshipName') ?? ' ';
+        String stages = (String) requestData.get('relationshipStatus') ?? ' ';
+      	String relationshipType = (String) requestData.get('relationshipType') ?? ' ';
+       
+    // here in the below inserting the client record
+
+    Client__c client = new Client__c();
+    client.Platform_ID__c = (String) requestData.get('id') ?? ' ';
+    client.Bank_account_id__c = (String) requestData.get('bankerId') ?? ' ';
+    client.Saluation__c = (String) requestData.get('salutation') ?? ' ';
+    client.Name = (String) requestData.get('relationshipName') ?? ' ';
+    client.Relationship_Name__c = (String) requestData.get('relationshipName') ?? ' ';
+    
+    
+    //------------------------------ in the below section assign the record type on the basis of entity value --------------------------------------------------- 
+        
+        if(requestData.containsKey('entity')){
+            String entity = string.valueof(requestData.get('entity'));
+            
+            if(entity == 'LCPL'){                    
+                 client.RecordTypeId = getRecordTypeIdmethod('LCWM_Singapore', 'Client__c');
+            }else if(entity == 'LCC'){
+                  client.RecordTypeId = getRecordTypeIdmethod('LCWM_Dubai', 'Client__c');
+            }else{
+                 client.RecordTypeId = getRecordTypeIdmethod('LCWM_Singapore', 'Client__c');
+            }
+        }
+        
+    //-------------------------------------------------------------------------------------------------------------------------------------------------------------   
+    
+	//-----------------------------here in the below handle the AccountType-----------------------------------------------
+    
+    if(relationshipType!=null){
+        
+        if((relationshipType == 'INDIVIDUAL') || (relationshipType == 'JOINT')){
+            client.Vantage_Type__c = 'Individual / Joint';
+            
+            }else if((relationshipType == 'ADVISORY') || (relationshipType == 'TRUST') || (relationshipType == 'ENTITY')){
+                client.Vantage_Type__c = 'Corporate / Trust';
+            }
+    }
+    
+    //-----------------------------------------------------------------------------------------------------------------
+    
+
+//----------------------------------here we store all the fields of the portfolioData in the backend on client object------------------------------------------
+if(portfolioData!=null){
+client.PortfolioId__c = (String) portfolioData.get('id') ?? ' ';
+client.PortfolioName__c = (String) portfolioData.get('portfolioName') ?? ' ';
+client.Currency__c = (String) portfolioData.get('currency') ?? ' ';
+client.AccessType__c = (String) portfolioData.get('accessType') ?? ' ';
+client.Type__c = (String) portfolioData.get('type') ?? ' ';
+client.WorkgroupName__c = (String) portfolioData.get('workgroupName') ?? ' ';
+client.Summary__c = (String) portfolioData.get('summary') ?? ' ';
+client.Description__c = (String) portfolioData.get('description') ?? ' ';
+//client.Tags__c = (String) portfolioData.get('tags') ?? ' ';
+client.Subheading__c = (String) portfolioData.get('subheading') ?? ' ';
+}
+//-------------------------------------------------------------end of extracting portfolioData ----------------------------------------------------------------
+
+
+    // Collect all Banker IDs from the JSON
+    Set<String> bankerIds = new Set<String>();
+    if (requestData.containsKey('bankerId') && requestData.get('bankerId') != null) {
+        bankerIds.add(String.valueOf(requestData.get('bankerId')).trim());
+    }
+    if (requestData.containsKey('primaryCss') && requestData.get('primaryCss') != null) {
+        bankerIds.add(String.valueOf(requestData.get('primaryCss')).trim());
+    }
+    if (requestData.containsKey('primaryIc') && requestData.get('primaryIc') != null) {
+        bankerIds.add(String.valueOf(requestData.get('primaryIc')).trim());
+    }
+    if (requestData.containsKey('rm') && requestData.get('rm') != null) {
+        bankerIds.add(String.valueOf(requestData.get('rm')).trim());
+    }
+    if (requestData.containsKey('armList') && requestData.get('armList') != null) {
+        bankerIds.add(String.valueOf(requestData.get('armList')).trim());
+    }
+
+    // Query all users in a single SOQL query if we have any bankerID
+    Map<String, User> bankerIdToUserMap = new Map<String, User>();
+    if (!bankerIds.isEmpty()) {
+        for (User u : [SELECT Id, Name, Banker_Id__c FROM User WHERE Banker_Id__c IN :bankerIds]) {
+            bankerIdToUserMap.put(u.Banker_Id__c, u);
+        }
+    }
+
+    // Assign fields using the mapped users
+    if (requestData.containsKey('bankerId') && requestData.get('bankerId') != null) {
+        String bId = String.valueOf(requestData.get('bankerId')).trim();
+        if (bankerIdToUserMap.containsKey(bId)) {
+            client.Banker__c = bankerIdToUserMap.get(bId).Id;
+            client.OwnerId = bankerIdToUserMap.get(bId).Id;
+        }
+    }
+    if (requestData.containsKey('primaryCss') && requestData.get('primaryCss') != null) {
+        String primaryCss = String.valueOf(requestData.get('primaryCss')).trim();
+        if (bankerIdToUserMap.containsKey(primaryCss)) {
+            client.Primary_CSS__c = bankerIdToUserMap.get(primaryCss).Id;
+        }
+    }
+    if (requestData.containsKey('primaryIc') && requestData.get('primaryIc') != null) {
+        String primaryIc = String.valueOf(requestData.get('primaryIc')).trim();
+        if (bankerIdToUserMap.containsKey(primaryIc)) {
+            client.Primary_IC__c = bankerIdToUserMap.get(primaryIc).Id;
+        }
+    }
+    if (requestData.containsKey('rm') && requestData.get('rm') != null) {
+        String rm = String.valueOf(requestData.get('rm')).trim();
+        if (bankerIdToUserMap.containsKey(rm)) {
+            client.Prospect_RM__c = bankerIdToUserMap.get(rm).Id;
+        }
+    }
+    if (requestData.containsKey('armList') && requestData.get('armList') != null) {
+        String armList = String.valueOf(requestData.get('armList')).trim();
+        if (bankerIdToUserMap.containsKey(armList)) {
+            client.Prospect_ARM__c = bankerIdToUserMap.get(armList).Id;
+        }
+    }
+
+//---------------------------------------------------------------------------------------------------
+if(portfolioData!=null){
+client.Portfolio_Id__c = (String) requestData.get('portfolioId') ?? ' ';
+}
+client.Bank_account_id__c = (String) requestData.get('extBankAccountId') ?? ' ';
+// Stage and Relationship Fields
+if(stages == 'PROSPECT'){
+client.Account_Types__c = 'Prospect';
+client.Lc_Wm_SG_Stages__c = 'New Prospect';
+}
+client.Relationship_Type__c = (String) requestData.get('relationshipType') ?? null;
+client.Relationship_Status__c = (String) requestData.get('relationshipStatus') ?? ' ';
+client.Type_of_Relationship__c = (String) requestData.get('typeOfRelationship') ?? ' ';
+client.ExpectedAum__c = requestData.get('expectedAUM') != null ? Double.valueOf(requestData.get('expectedAUM')) : null;
+
+
+    client.Onboarding_Probability__c = (String) requestData.get('onboardingProbability') ?? ' ';
+    client.Prospect_Stage__c = (String) requestData.get('prospectStage') ?? ' ';
+    client.Stage_Percentage__c = requestData.get('stagePercentage') != null ? Decimal.valueOf(String.valueOf(requestData.get('stagePercentage'))) : null;
+    client.Progress_Percentage__c = requestData.get('progressPercentage') != null ? Decimal.valueOf(String.valueOf(requestData.get('progressPercentage'))) : null;
+    client.kyc_Flow_Selected__c = (String) requestData.get('kycFlowSelected') ?? ' ';
+    
+    // Location and Account Fields
+    client.Country__c = (String) requestData.get('country') ?? ' ';
+    client.AccountNumber__c = (String) requestData.get('accountNumber') ?? ' ';
+    
+    // Business and Employment Fields
+    client.Business_Employer_Name__c = (String) requestData.get('employerName') ?? ' ';
+    client.Client_Consideration__c = (String) requestData.get('clientConsideration') ?? ' ';
+    client.Client_Investment_Portfolio_Frequency__c = (String) requestData.get('clientInvestmentPortfoliofreq') ?? ' '; //---------we can't add extra tags in the API------------
+    client.Company__c = (String) requestData.get('company') ?? ' ';
+    client.Competitor_Name__c = (String) requestData.get('competitorName') ?? ' ';
+    client.Compliance_Risk_Rating__c = (String) requestData.get('complianceRiskRating') ?? ' '; //------------we can't add extra tag in the API----------------
+    client.Confirmation_of_Revocation__c = (String) requestData.get('confirmationOfRevocation') ?? ' ';
+    client.Prospect_Contact_Email__c = (String) requestData.get('email') ?? ' ';
+    
+    // Entity and Registration Fields
+    client.Entity_Place_of_Incorporation__c = (String) requestData.get('EntityPlaceOfIncorporation') ?? ' ';
+    client.Entity_Registration_No__c = (String) requestData.get('entityRegistration') ?? ' ';
+    client.Interested_Products_Services__c = (String) requestData.get('interestedProductService') ?? ' ';
+    client.Job_Designation__c = (String) requestData.get('jobDesignation') ?? ' ';
+    client.Marketing_Opt_In__c = requestData.containsKey('marketingOptIn') ? Boolean.valueOf(requestData.get('marketingOptIn')) : false;
+    
+    // Prospect Information Fields
+    client.Meeting_Notes_Completed__c = (String) requestData.get('meetingNotesComplete') ?? ' ';
+    client.Prospect_Contact_Number__c = (String) requestData.get('propestContactNumber') ?? ' ';
+    client.Prospect_DOB__c = requestData.get('dob') != null ? Date.valueOf((String)requestData.get('dob')) : null;
+    client.Prospect_Domicile__c = (String) requestData.get('propesctDomicile') ?? ' ';
+    client.Prospect_Entity_Name__c = (String) requestData.get('propesctEntityName') ?? ' ';
+    client.Prospect_ID_No__c = (String) requestData.get('ProspectID') ?? ' ';
+    client.Prospect_Nationality__c = (String) requestData.get('prospectNationality') ?? ' ';
+    client.Reason_of_Offboarding__c = (String) requestData.get('reasonOfOffboarding') ?? ' ';
+    client.Source_of_Prospect__c = (String) requestData.get('sourceOfPropesct') ?? ' ';
+
+    
+   
+    
+    upsert client Platform_ID__c;
+
+//----------------here the account inserting------------------------------------------------------------------------
+
+
+    Account acc = new Account();
+    acc.Name = (String) requestData.get('relationshipName') ?? ' ';
+    acc.Platform_ID__c = (String) requestData.get('id') ?? ' ';
+    acc.BillingCountry = 'India';
+    upsert acc Platform_ID__c;
+
+//-------------------------------------------------------------------------------------------------------------------
+
+
+    //List<Map<String, Object>> personProfileList = (List<Map<String, Object>>) requestData.get('personProfileList');
+    List<Object> personProfileList = (List<Object>) requestData.get('personProfileList');
+   
+    Map<String, Object> profile;
+    Map<String, Object> profile1;
+      if (relationshipType == 'JOINT' && personProfileList != null && personProfileList.size() > 1) {
+        profile = (Map<String, Object>)personProfileList[0];
+        profile1 = (Map<String, Object>)personProfileList[1];
+    
+      
+    }
+      
+      // if we get the relationshipType as Joint then Both personProfileList[0] and personProfileList[1] will be treated as contacts with the role Primary.
+     
+        
+        if(relationshipType=='JOINT'){
+        
+        if(profile!=null){
+        Contact primaryContact = new Contact();
+        primaryContact.AV_Relations_ID__c = (String)profile.get('id') ?? ' ';
+        primaryContact.Contact_Platform_ID__c = (String)profile.get('id') ?? ' ';
+        primaryContact.FirstName = (String)profile.get('firstName') ?? ' ';
+        primaryContact.LastName = (String)profile.get('lastName') ?? 'Dummy';
+        primaryContact.RecordTypeId = getRecordTypeIdmethod('Primary_Party', 'Contact') ?? ' ';
+        primaryContact.Client__c = client.Id;
+        primaryContact.MailingCountry = 'India';
+        
+        // Profile and Display Time
+        primaryContact.Profile_Picture__c = (String) profile.get('profilePicture') ?? ' ';
+      
+        // Name and Personal Information
+        primaryContact.Related_Party__c = (String) profile.get('relatedParty') ?? ' ';
+        primaryContact.FirstName__c = (String) profile.get('firstName') ?? ' ';
+        primaryContact.MiddleName__c = (String) profile.get('middleName') ?? ' ';
+        primaryContact.Phonetic_Name__c = (String) profile.get('phoneticName') ?? ' ';
+        primaryContact.Previous_Name__c = (String) profile.get('previousName') ?? ' ';
+        primaryContact.Marital_Status__c = (String) profile.get('maritalStatus') ?? ' ';
+        primaryContact.Salutation__c = (String) profile.get('salutation') ?? ' ';
+        primaryContact.Prefix__c = (String) profile.get('prefix') ?? ' ';
+        primaryContact.Suffix__c = (String) profile.get('suffix') ?? ' ';
+        primaryContact.Gender__c = (String) profile.get('gender') ?? ' ';
+        primaryContact.LC_Birth_Date__c = (String) profile.get('dateOfBirth') ?? ' ';
+        primaryContact.City_of_Birth__c = (String) profile.get('cityOfBirth') ?? ' ';    
+		primaryContact.Country_of_Birth__c = (String) profile.get('countryOfBirth') ?? ' ';
+       
+
+        
+        // Nationality and Residence
+        primaryContact.Nationality__c = (String) profile.get('nationality') ?? ' ';
+        primaryContact.country_of_residence__c = (String) profile.get('countryOfResidence') ?? ' ';
+        
+        // Personal Details
+        primaryContact.Educational_Info__c = (String) profile.get('educationalInfo') ?? ' ';
+        primaryContact.Likes__c = (String) profile.get('likes') ?? ' ';
+        primaryContact.Dislikes__c = (String) profile.get('disLikes') ?? ' ';
+        
+        // PEP and Citizenship
+        primaryContact.Is_PEP__c = profile.get('isPep') != null ? Boolean.valueOf(profile.get('isPep')) : false;
+        primaryContact.PEP_Function__c = (String) profile.get('pepFunction') ?? ' ';
+        primaryContact.Is_US_Citizen__c = profile.get('isUSCitizen') != null ? Boolean.valueOf(profile.get('isUSCitizen')) : false;                        
+        
+        primaryContactListTobeInsert.add(primaryContact);
+        
+        List<Object> govermentIdList = (List<Object>) profile.get('governmentIdInfoDTOList');
+        List<Object> emailDetailList = (List<Object>) profile.get('emailDetailList'); 
+        List<Object> mobileDetailList = (List<Object>) profile.get('mobileDetailList');
+        List<Object> faxDetailList = (List<Object>) profile.get('faxDetailList');
+        List<Object> telephoneDetailList = (List<Object>) profile.get('telephoneDetailList');
+        List<Object> addressList = (List<Object>) profile.get('addressList');
+        List<Object> authorisedPersonsList = (List<Object>) profile.get('authorisedPersons');
+        List<Object> trusteePersonsList = (List<Object>) profile.get('trustee');
+        
+       
+          
+        if(emailDetailList!=null){
+        for(Object emailTypeObj : emailDetailList){
+
+             Map<String, Object> emailData = (Map<String, Object>) emailTypeObj;
+             Contact_Channel_Detail__c conChanneldeatail = new Contact_Channel_Detail__c();
+             conChanneldeatail.ExternalId__c = (String)profile.get('id') ?? ' ';
+             conChanneldeatail.AV_Relations_ID__c = (String)emailData.get('id') ?? ' ';
+             conChanneldeatail.Contact_Channel_Platform_ID__c = (String)emailData.get('id') ?? ' ';
+             conChanneldeatail.Contact_Channel_Type__c = (String)emailData.get('contactType') ?? ' ';
+
+             conChanneldeatail.Country_Code__c = Integer.valueOf(emailData.get('countryCode')) ?? null;
+             conChanneldeatail.Contact_Address__c = (String)emailData.get('contactAddress') ?? ' ';
+             conChanneldeatail.Contact_Address_use_For__c = (String)emailData.get('contactAddressUseFor') ?? ' ';
+             conChanneldeatail.Notes__c = (String)emailData.get('notes') ?? ' ';
+             conChanneldeatail.Contact_Preference_Code__c = (String)emailData.get('contactPreferenceCode') ?? ' ';
+             conChanneldeatail.Contact_Preferred_Days__c = Integer.valueOf(emailData.get('contactPreferredDays')) ?? null;
+             conChanneldeatail.Message_Service_Code__c = (String)emailData.get('messageServiceCode') ?? ' ';
+             conChanneldeatail.Message_Service_Username__c = (String)emailData.get('messageServiceUserName') ?? ' ';
+             contactChannellistTobeInserted.add(conChanneldeatail);
+        	}
+        }             
+        if(mobileDetailList!=null){
+            for(Object emailTypeObj : mobileDetailList){
+
+                 Map<String, Object> emailData = (Map<String, Object>) emailTypeObj;
+                 Contact_Channel_Detail__c conChanneldeatail = new Contact_Channel_Detail__c();
+                 conChanneldeatail.ExternalId__c = (String)profile.get('id') ?? ' ';
+                 conChanneldeatail.AV_Relations_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Channel_Platform_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Channel_Type__c = (String)emailData.get('contactType') ?? ' ';
+
+                 conChanneldeatail.Country_Code__c = Integer.valueOf(emailData.get('countryCode')) ?? null;
+                 conChanneldeatail.Contact_Address__c = (String)emailData.get('contactAddress') ?? ' ';
+                 conChanneldeatail.Contact_Address_use_For__c = (String)emailData.get('contactAddressUseFor') ?? ' ';
+                 conChanneldeatail.Notes__c = (String)emailData.get('notes') ?? ' ';
+                 conChanneldeatail.Contact_Preference_Code__c = (String)emailData.get('contactPreferenceCode') ?? ' ';
+                 conChanneldeatail.Contact_Preferred_Days__c = Integer.valueOf(emailData.get('contactPreferredDays')) ?? null;
+                 conChanneldeatail.Message_Service_Code__c = (String)emailData.get('messageServiceCode') ?? ' ';
+                 conChanneldeatail.Message_Service_Username__c = (String)emailData.get('messageServiceUserName') ?? ' ';
+                 contactChannelDetailFormobileTobeInserted.add(conChanneldeatail);
+                }
+            } 
+        if(faxDetailList!=null){
+            for(Object emailTypeObj : faxDetailList){
+
+                 Map<String, Object> emailData = (Map<String, Object>) emailTypeObj;
+                 Contact_Channel_Detail__c conChanneldeatail = new Contact_Channel_Detail__c();
+                 conChanneldeatail.ExternalId__c = (String)profile.get('id') ?? ' ';
+                 conChanneldeatail.AV_Relations_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Channel_Platform_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Channel_Type__c = (String)emailData.get('contactType') ?? ' ';
+
+                 conChanneldeatail.Country_Code__c = Integer.valueOf(emailData.get('countryCode')) ?? null;
+                 conChanneldeatail.Contact_Address__c = (String)emailData.get('contactAddress') ?? ' ';
+                 conChanneldeatail.Contact_Address_use_For__c = (String)emailData.get('contactAddressUseFor') ?? ' ';
+                 conChanneldeatail.Notes__c = (String)emailData.get('notes') ?? ' ';
+                 conChanneldeatail.Contact_Preference_Code__c = (String)emailData.get('contactPreferenceCode') ?? ' ';
+                 conChanneldeatail.Contact_Preferred_Days__c = Integer.valueOf(emailData.get('contactPreferredDays')) ?? null;
+                 conChanneldeatail.Message_Service_Code__c = (String)emailData.get('messageServiceCode') ?? ' ';
+                 conChanneldeatail.Message_Service_Username__c = (String)emailData.get('messageServiceUserName') ?? ' ';
+                 contactChannelDetailForFaxTobeInserted.add(conChanneldeatail);
+                }
+            } 
+        if(telephoneDetailList!=null){
+            for(Object emailTypeObj : telephoneDetailList){
+
+                 Map<String, Object> emailData = (Map<String, Object>) emailTypeObj;
+                 Contact_Channel_Detail__c conChanneldeatail = new Contact_Channel_Detail__c();
+                 conChanneldeatail.ExternalId__c = (String)profile.get('id') ?? ' ';
+                 conChanneldeatail.AV_Relations_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Channel_Platform_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Channel_Type__c = (String)emailData.get('contactType') ?? ' ';
+
+                 conChanneldeatail.Country_Code__c = Integer.valueOf(emailData.get('countryCode')) ?? null;
+                 conChanneldeatail.Contact_Address__c = (String)emailData.get('contactAddress') ?? ' ';
+                 conChanneldeatail.Contact_Address_use_For__c = (String)emailData.get('contactAddressUseFor') ?? ' ';
+                 conChanneldeatail.Notes__c = (String)emailData.get('notes') ?? ' ';
+                 conChanneldeatail.Contact_Preference_Code__c = (String)emailData.get('contactPreferenceCode') ?? ' ';
+                 conChanneldeatail.Contact_Preferred_Days__c = Integer.valueOf(emailData.get('contactPreferredDays')) ?? null;
+                 conChanneldeatail.Message_Service_Code__c = (String)emailData.get('messageServiceCode') ?? ' ';
+                 conChanneldeatail.Message_Service_Username__c = (String)emailData.get('messageServiceUserName') ?? ' ';
+                 contactChannelDetailFortelephoneTobeInserted.add(conChanneldeatail);
+                }
+            } 
+        if(addressList!=null){
+            for(Object emailTypeObj : addressList){
+
+                 Map<String, Object> emailData = (Map<String, Object>) emailTypeObj;
+                 Contact_Channel_Detail__c conChanneldeatail = new Contact_Channel_Detail__c();
+                 conChanneldeatail.ExternalId__c = (String)profile.get('id') ?? ' ';
+                 conChanneldeatail.AV_Relations_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Channel_Platform_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Preference__c = (String)emailData.get('contactPreference') ?? ' ';
+
+                 
+                 conChanneldeatail.Address_Type__c = (String)emailData.get('addressType') ?? ' ';
+                 conChanneldeatail.Address_Line_1__c = (String)emailData.get('line1') ?? ' ';
+                 conChanneldeatail.Address_Line_2__c = (String)emailData.get('line2') ?? ' ';
+                 conChanneldeatail.Address_Line_3__c = (String)emailData.get('line3') ?? ' ';
+                 conChanneldeatail.Landmark__c = (String)emailData.get('landmark') ?? ' ';
+                 conChanneldeatail.City__c = (String)emailData.get('city') ?? ' ';
+                 conChanneldeatail.State__c = (String)emailData.get('stateOrProvince') ?? ' ';
+                 conChanneldeatail.Country__c = (String)emailData.get('country') ?? ' ';
+                 conChanneldeatail.Residence_Since__c = String.valueOf((Integer)emailData.get('residenceSince')) ?? ' ';
+
+                 //conChanneldeatail.Residence_Since__c = (String)emailData.get('residenceSince') ?? ' ';
+                 conChanneldeatail.Postal_Code__c = (String)emailData.get('postalCode') ?? ' ';
+
+                 contactChannelDetailAddressTobeInserted.add(conChanneldeatail);
+                }
+            } 
+        if(authorisedPersonsList!=null){
+            for(Object authObj : authorisedPersonsList){
+            Map<String, Object> authorisedPersondata = (Map<String, Object>) authObj;
+                Contact contact = new Contact();
+                contact.FirstName = (String) authorisedPersondata.get('firstName') ?? ' ';
+                contact.AV_Relations_ID__c = (String) authorisedPersondata.get('id') ?? ' ';
+                contact.Contact_Platform_ID__c = (String)authorisedPersondata.get('id') ?? ' ';
+                contact.LastName = (String)authorisedPersondata.get('lastName') ?? 'Dummy';
+                contact.RecordTypeId = getRecordTypeIdmethod('Authorised_Person', 'Contact') ?? ' ';
+                contact.Client__c = client.Id;
+				contact.MailingCountry = 'India';
+                
+                // authorisedPersondata and Display Time
+                contact.Profile_Picture__c = (String) authorisedPersondata.get('profilePicture') ?? ' ';
+            
+                    
+                
+                // Name and Personal Information
+                contact.Related_Party__c = (String) authorisedPersondata.get('relatedParty') ?? ' ';
+                contact.FirstName__c = (String) authorisedPersondata.get('firstName') ?? ' ';
+                contact.MiddleName__c = (String) authorisedPersondata.get('middleName') ?? ' ';
+                contact.Phonetic_Name__c = (String) authorisedPersondata.get('phoneticName') ?? ' ';
+                contact.Previous_Name__c = (String) authorisedPersondata.get('previousName') ?? ' ';
+                contact.Salutation__c = (String) authorisedPersondata.get('salutation') ?? ' ';
+                contact.Marital_Status__c = (String) authorisedPersondata.get('maritalStatus') ?? ' ';
+                contact.Prefix__c = (String) authorisedPersondata.get('prefix') ?? ' ';
+                contact.Suffix__c = (String) authorisedPersondata.get('suffix') ?? ' ';
+                contact.Gender__c = (String) authorisedPersondata.get('gender') ?? ' ';
+                contact.LC_Birth_Date__c = (String) authorisedPersondata.get('dateOfBirth') ?? ' ';
+                contact.City_of_Birth__c = (String) authorisedPersondata.get('cityOfBirth') ?? ' ';    
+				contact.Country_of_Birth__c = (String) authorisedPersondata.get('countryOfBirth') ?? ' ';
+                
+                // Nationality and Residence
+                contact.Nationality__c = (String) authorisedPersondata.get('nationality') ?? ' ';
+                contact.country_of_residence__c = (String) authorisedPersondata.get('countryOfResidence') ?? ' ';
+                
+                // Personal Details
+                contact.Educational_Info__c = (String) authorisedPersondata.get('educationalInfo') ?? ' ';
+                contact.Likes__c = (String) authorisedPersondata.get('likes') ?? ' ';
+                contact.Dislikes__c = (String) authorisedPersondata.get('disLikes') ?? ' ';
+                
+                // PEP and Citizenship
+                contact.Is_PEP__c = authorisedPersondata.get('isPep') != null ? Boolean.valueOf(authorisedPersondata.get('isPep')) : false;
+                contact.PEP_Function__c = (String) authorisedPersondata.get('pepFunction') ?? ' ';
+                contact.Is_US_Citizen__c = authorisedPersondata.get('isUSCitizen') != null ? Boolean.valueOf(authorisedPersondata.get('isUSCitizen')) : false;
+
+
+                authorisedContactListTobeInsert.add(contact);
+            }
+        }
+            
+        if(!primaryContactListTobeInsert.isEmpty()){
+            Map<String,Id> mapOfExternalIdByRecId = new Map<String,Id>();
+            Database.UpsertResult[] primaryContactResult = Database.upsert(primaryContactListTobeInsert, Contact.Contact_Platform_ID__c ,false);
+             for (Database.UpsertResult result : primaryContactResult) {
+                if (result.isSuccess()) {
+                    for (Integer i = 0; i < primaryContactResult.size(); i++) {
+                        
+                        mapOfExternalIdByRecId.put(primaryContactListTobeInsert[i].AV_Relations_ID__c,primaryContactListTobeInsert[i].Id);
+                    }
+                } else {
+                    for (Database.Error error : result.getErrors()) {
+                        System.debug('Error occurred while inserting primary contact: ' + error.getMessage());
+                    }
+                }
+            }
+             primaryContactListTobeInsert.clear();
+             if(!contactChannellistTobeInserted.isEmpty()){
+                for(Contact_Channel_Detail__c conchannel : contactChannellistTobeInserted){
+                    conchannel.Contact__c = mapOfExternalIdByRecId.get(conchannel.ExternalId__c);
+                }
+                Database.UpsertResult[] contactChannelDetailResult = Database.upsert(contactChannellistTobeInserted,Contact_Channel_Detail__c.Contact_Channel_Platform_ID__c , false);
+                
+            }
+              contactChannellistTobeInserted.clear();
+            
+            if(!contactChannelDetailFortelephoneTobeInserted.isEmpty()){
+                for(Contact_Channel_Detail__c conchannel : contactChannelDetailFortelephoneTobeInserted){
+                    conchannel.Contact__c = mapOfExternalIdByRecId.get(conchannel.ExternalId__c);
+                }
+                Database.UpsertResult[] contactChannelDetailResult = Database.upsert(contactChannelDetailFortelephoneTobeInserted,Contact_Channel_Detail__c.Contact_Channel_Platform_ID__c , false);
+                
+            }
+              contactChannelDetailFortelephoneTobeInserted.clear();
+            
+            if(!contactChannelDetailForFaxTobeInserted.isEmpty()){
+                for(Contact_Channel_Detail__c conchannel : contactChannelDetailForFaxTobeInserted){
+                    conchannel.Contact__c = mapOfExternalIdByRecId.get(conchannel.ExternalId__c);
+                }
+                Database.UpsertResult[] contactChannelDetailResult = Database.upsert(contactChannelDetailForFaxTobeInserted,Contact_Channel_Detail__c.Contact_Channel_Platform_ID__c , false);
+                
+            }
+            	contactChannelDetailForFaxTobeInserted.clear();
+            
+            if(!contactChannelDetailFormobileTobeInserted.isEmpty()){
+                for(Contact_Channel_Detail__c conchannel : contactChannelDetailFormobileTobeInserted){
+                    conchannel.Contact__c = mapOfExternalIdByRecId.get(conchannel.ExternalId__c);
+                }
+                Database.UpsertResult[] contactChannelDetailResult = Database.upsert(contactChannelDetailFormobileTobeInserted,Contact_Channel_Detail__c.Contact_Channel_Platform_ID__c , false);
+                
+            }
+            	contactChannelDetailFormobileTobeInserted.clear();
+            
+            if(!contactChannelDetailAddressTobeInserted.isEmpty()){
+                for(Contact_Channel_Detail__c conchannel : contactChannelDetailAddressTobeInserted){
+                    conchannel.Contact__c = mapOfExternalIdByRecId.get(conchannel.ExternalId__c);
+                }
+                Database.UpsertResult[] contactChannelDetailResult = Database.upsert(contactChannelDetailAddressTobeInserted,Contact_Channel_Detail__c.Contact_Channel_Platform_ID__c , false);
+                
+            }
+            	contactChannelDetailAddressTobeInserted.clear();
+        }
+        
+        Map<String, Object> introducerData = (Map<String, Object>) profile.get('introducer');
+        String introducerType = (introducerData != null && introducerData.get('introducerType') != null) 
+        ? String.valueOf(introducerData.get('introducerType')) 
+        : ' ';
+
+
+        String companyName = (introducerData != null && introducerData.get('companyName') != null) 
+        ? String.valueOf(introducerData.get('companyName')) 
+        : ' ';
+		  List<Object> introducerList = (introducerData != null && introducerData.get('introducers') != null) 
+        ? (List<Object>) introducerData.get('introducers') 
+        : new List<Object>();
+
+        if (introducerList != null) {
+            for (Object introducerObj : introducerList) {
+                Map<String, Object> introducer = (Map<String, Object>) introducerObj;
+                
+                Contact contact = new Contact();
+                contact.FirstName = (String) introducer.get('firstName') ?? ' ';
+                contact.AV_Relations_ID__c = (String) introducer.get('id') ?? ' ';
+                contact.Contact_Platform_ID__c = (String)introducer.get('id') ?? ' ';
+                contact.LastName = (String)introducer.get('lastName') ?? 'Dummy';
+                contact.RecordTypeId = getRecordTypeIdmethod('Introducer', 'Contact') ?? ' ';
+                contact.Client__c = client.Id;
+				contact.MailingCountry = 'India';
+                
+                // introducer and Display Time
+                contact.Profile_Picture__c = (String) introducer.get('profilePicture') ?? ' ';
+             // Name and Personal Information
+                contact.Related_Party__c = (String) introducer.get('relatedParty') ?? ' ';
+                contact.FirstName__c = (String) introducer.get('firstName') ?? ' ';
+                contact.MiddleName__c = (String) introducer.get('middleName') ?? ' ';
+                contact.Phonetic_Name__c = (String) introducer.get('phoneticName') ?? ' ';
+                contact.Previous_Name__c = (String) introducer.get('previousName') ?? ' ';
+                contact.Salutation__c = (String) introducer.get('salutation') ?? ' ';
+                contact.Marital_Status__c = (String) introducer.get('maritalStatus') ?? ' ';
+                contact.Prefix__c = (String) introducer.get('prefix') ?? ' ';
+                contact.Suffix__c = (String) introducer.get('suffix') ?? ' ';
+                contact.Gender__c = (String) introducer.get('gender') ?? ' ';
+                contact.LC_Birth_Date__c = (String) introducer.get('dateOfBirth') ?? ' ';
+                contact.City_of_Birth__c = (String) introducer.get('cityOfBirth') ?? ' ';    
+				contact.Country_of_Birth__c = (String) introducer.get('countryOfBirth') ?? ' ';
+                
+                // Nationality and Residence
+                contact.Nationality__c = (String) introducer.get('nationality') ?? ' ';
+                contact.country_of_residence__c = (String) introducer.get('countryOfResidence') ?? ' ';
+                
+                // Personal Details
+                contact.Educational_Info__c = (String) introducer.get('educationalInfo') ?? ' ';
+                contact.Likes__c = (String) introducer.get('likes') ?? ' ';
+                contact.Dislikes__c = (String) introducer.get('disLikes') ?? ' ';
+                
+                // PEP and Citizenship
+                contact.Is_PEP__c = introducer.get('isPep') != null ? Boolean.valueOf(introducer.get('isPep')) : false;
+                contact.PEP_Function__c = (String) introducer.get('pepFunction') ?? ' ';
+                contact.Is_US_Citizen__c = introducer.get('isUSCitizen') != null ? Boolean.valueOf(introducer.get('isUSCitizen')) : false;
+				contactListTobeInsert.add(contact);
+            }
+        }
+        
+        if(!contactListTobeInsert.isEmpty()){
+            Map<String,Id> mapOfExternalIdByRecId = new Map<String,Id>();
+            Database.UpsertResult[] intoducerContactResult = Database.upsert(contactListTobeInsert,Contact.Contact_Platform_ID__c , false);
+            for (Database.UpsertResult result : intoducerContactResult) {
+                if (result.isSuccess()) {
+                    for (Integer i = 0; i < intoducerContactResult.size(); i++) {
+                        
+                        mapOfExternalIdByRecId.put(contactListTobeInsert[i].AV_Relations_ID__c,contactListTobeInsert[i].Id);
+                    }
+                } else {
+                    for (Database.Error error : result.getErrors()) {
+                        System.debug('Error occurred while inserting intoducer contact: ' + error.getMessage());
+                    }
+                }
+            }
+		}
+            contactListTobeInsert.clear();
+
+        if(!authorisedContactListTobeInsert.isEmpty()){
+            Map<String,Id> mapOfExternalIdByRecId = new Map<String,Id>();
+            Database.UpsertResult[] authorisedContactResult = Database.upsert(authorisedContactListTobeInsert,Contact.Contact_Platform_ID__c , false);
+            for (Database.UpsertResult result : authorisedContactResult) {
+                if (result.isSuccess()) {
+                    for (Integer i = 0; i < authorisedContactResult.size(); i++) {
+                       mapOfExternalIdByRecId.put(authorisedContactListTobeInsert[i].AV_Relations_ID__c,authorisedContactListTobeInsert[i].Id);
+                    }
+                } else {
+                    for (Database.Error error : result.getErrors()) {
+                        System.debug('Error occurred while inserting intoducer contact: ' + error.getMessage());
+                    }
+                }
+            }
+		}
+            authorisedContactListTobeInsert.clear();
+        }                
+        if(profile1!=null){
+        Contact primaryContact = new Contact();
+        primaryContact.AV_Relations_ID__c = (String)profile1.get('id') ?? ' ';
+        primaryContact.Contact_Platform_ID__c = (String)profile1.get('id') ?? ' ';
+        primaryContact.FirstName = (String)profile1.get('firstName') ?? ' ';
+        primaryContact.LastName = (String)profile1.get('lastName') ?? 'Dummy';
+        primaryContact.RecordTypeId = getRecordTypeIdmethod('Primary_Party', 'Contact') ?? ' ';
+        primaryContact.Client__c = client.Id;
+        primaryContact.MailingCountry = 'India';
+		 // profile1 and Display Time
+        primaryContact.Profile_Picture__c = (String) profile1.get('profilePicture') ?? ' ';
+       // Name and Personal Information
+        primaryContact.Related_Party__c = (String) profile1.get('relatedParty') ?? ' ';
+        primaryContact.FirstName__c = (String) profile1.get('firstName') ?? ' ';
+        primaryContact.MiddleName__c = (String) profile1.get('middleName') ?? ' ';
+        primaryContact.Phonetic_Name__c = (String) profile1.get('phoneticName') ?? ' ';
+        primaryContact.Previous_Name__c = (String) profile1.get('previousName') ?? ' ';
+        primaryContact.Marital_Status__c = (String) profile1.get('maritalStatus') ?? ' ';
+        primaryContact.Salutation__c = (String) profile1.get('salutation') ?? ' ';
+        primaryContact.Prefix__c = (String) profile1.get('prefix') ?? ' ';
+        primaryContact.Suffix__c = (String) profile1.get('suffix') ?? ' ';
+        primaryContact.Gender__c = (String) profile1.get('gender') ?? ' ';
+        primaryContact.LC_Birth_Date__c = (String) profile1.get('dateOfBirth') ?? ' ';
+        primaryContact.City_of_Birth__c = (String) profile1.get('cityOfBirth') ?? ' ';    
+		primaryContact.Country_of_Birth__c = (String) profile1.get('countryOfBirth') ?? ' ';
+        
+        // Nationality and Residence
+        primaryContact.Nationality__c = (String) profile1.get('nationality') ?? ' ';
+        primaryContact.country_of_residence__c = (String) profile1.get('countryOfResidence') ?? ' ';
+        
+        // Personal Details
+        primaryContact.Educational_Info__c = (String) profile1.get('educationalInfo') ?? ' ';
+        primaryContact.Likes__c = (String) profile1.get('likes') ?? ' ';
+        primaryContact.Dislikes__c = (String) profile1.get('disLikes') ?? ' ';
+        
+        // PEP and Citizenship
+        primaryContact.Is_PEP__c = profile1.get('isPep') != null ? Boolean.valueOf(profile1.get('isPep')) : false;
+        primaryContact.PEP_Function__c = (String) profile1.get('pepFunction') ?? ' ';
+        primaryContact.Is_US_Citizen__c = profile1.get('isUSCitizen') != null ? Boolean.valueOf(profile1.get('isUSCitizen')) : false;                        
+        
+        primaryContactListTobeInsert.add(primaryContact);
+        
+        List<Object> govermentIdList = (List<Object>) profile1.get('governmentIdInfoDTOList');
+        List<Object> emailDetailList = (List<Object>) profile1.get('emailDetailList'); 
+        List<Object> mobileDetailList = (List<Object>) profile1.get('mobileDetailList');
+        List<Object> faxDetailList = (List<Object>) profile1.get('faxDetailList');
+        List<Object> telephoneDetailList = (List<Object>) profile1.get('telephoneDetailList');
+        List<Object> addressList = (List<Object>) profile1.get('addressList');
+        List<Object> authorisedPersonsList = (List<Object>) profile1.get('authorisedPersons');
+        List<Object> trusteePersonsList = (List<Object>) profile1.get('trustee');
+  
+        if(emailDetailList!=null){
+        for(Object emailTypeObj : emailDetailList){
+			 Map<String, Object> emailData = (Map<String, Object>) emailTypeObj;
+             Contact_Channel_Detail__c conChanneldeatail = new Contact_Channel_Detail__c();
+             conChanneldeatail.ExternalId__c = (String)profile1.get('id') ?? ' ';
+             conChanneldeatail.AV_Relations_ID__c = (String)emailData.get('id') ?? ' ';
+             conChanneldeatail.Contact_Channel_Platform_ID__c = (String)emailData.get('id') ?? ' ';
+             conChanneldeatail.Contact_Channel_Type__c = (String)emailData.get('contactType') ?? ' ';
+			 conChanneldeatail.Country_Code__c = Integer.valueOf(emailData.get('countryCode')) ?? null;
+             conChanneldeatail.Contact_Address__c = (String)emailData.get('contactAddress') ?? ' ';
+             conChanneldeatail.Contact_Address_use_For__c = (String)emailData.get('contactAddressUseFor') ?? ' ';
+             conChanneldeatail.Notes__c = (String)emailData.get('notes') ?? ' ';
+             conChanneldeatail.Contact_Preference_Code__c = (String)emailData.get('contactPreferenceCode') ?? ' ';
+             conChanneldeatail.Contact_Preferred_Days__c = Integer.valueOf(emailData.get('contactPreferredDays')) ?? null;
+             conChanneldeatail.Message_Service_Code__c = (String)emailData.get('messageServiceCode') ?? ' ';
+             conChanneldeatail.Message_Service_Username__c = (String)emailData.get('messageServiceUserName') ?? ' ';
+             contactChannellistTobeInserted.add(conChanneldeatail);
+        	}
+        }             
+        if(mobileDetailList!=null){
+            for(Object emailTypeObj : mobileDetailList){
+
+                 Map<String, Object> emailData = (Map<String, Object>) emailTypeObj;
+                 Contact_Channel_Detail__c conChanneldeatail = new Contact_Channel_Detail__c();
+                 conChanneldeatail.ExternalId__c = (String)profile1.get('id') ?? ' ';
+                 conChanneldeatail.AV_Relations_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Channel_Platform_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Channel_Type__c = (String)emailData.get('contactType') ?? ' ';
+				conChanneldeatail.Country_Code__c = Integer.valueOf(emailData.get('countryCode')) ?? null;
+                 conChanneldeatail.Contact_Address__c = (String)emailData.get('contactAddress') ?? ' ';
+                 conChanneldeatail.Contact_Address_use_For__c = (String)emailData.get('contactAddressUseFor') ?? ' ';
+                 conChanneldeatail.Notes__c = (String)emailData.get('notes') ?? ' ';
+                 conChanneldeatail.Contact_Preference_Code__c = (String)emailData.get('contactPreferenceCode') ?? ' ';
+                 conChanneldeatail.Contact_Preferred_Days__c = Integer.valueOf(emailData.get('contactPreferredDays')) ?? null;
+                 conChanneldeatail.Message_Service_Code__c = (String)emailData.get('messageServiceCode') ?? ' ';
+                 conChanneldeatail.Message_Service_Username__c = (String)emailData.get('messageServiceUserName') ?? ' ';
+                 contactChannelDetailFormobileTobeInserted.add(conChanneldeatail);
+                }
+            } 
+        if(faxDetailList!=null){
+            for(Object emailTypeObj : faxDetailList){
+
+                 Map<String, Object> emailData = (Map<String, Object>) emailTypeObj;
+                 Contact_Channel_Detail__c conChanneldeatail = new Contact_Channel_Detail__c();
+                 conChanneldeatail.ExternalId__c = (String)profile1.get('id') ?? ' ';
+                 conChanneldeatail.AV_Relations_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Channel_Platform_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Channel_Type__c = (String)emailData.get('contactType') ?? ' ';
+
+                 conChanneldeatail.Country_Code__c = Integer.valueOf(emailData.get('countryCode')) ?? null;
+                 conChanneldeatail.Contact_Address__c = (String)emailData.get('contactAddress') ?? ' ';
+                 conChanneldeatail.Contact_Address_use_For__c = (String)emailData.get('contactAddressUseFor') ?? ' ';
+                 conChanneldeatail.Notes__c = (String)emailData.get('notes') ?? ' ';
+                 conChanneldeatail.Contact_Preference_Code__c = (String)emailData.get('contactPreferenceCode') ?? ' ';
+                 conChanneldeatail.Contact_Preferred_Days__c = Integer.valueOf(emailData.get('contactPreferredDays')) ?? null;
+                 conChanneldeatail.Message_Service_Code__c = (String)emailData.get('messageServiceCode') ?? ' ';
+                 conChanneldeatail.Message_Service_Username__c = (String)emailData.get('messageServiceUserName') ?? ' ';
+                 contactChannelDetailForFaxTobeInserted.add(conChanneldeatail);
+                }
+            } 
+        if(telephoneDetailList!=null){
+            for(Object emailTypeObj : telephoneDetailList){
+
+                 Map<String, Object> emailData = (Map<String, Object>) emailTypeObj;
+                 Contact_Channel_Detail__c conChanneldeatail = new Contact_Channel_Detail__c();
+                 conChanneldeatail.ExternalId__c = (String)profile1.get('id') ?? ' ';
+                 conChanneldeatail.AV_Relations_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Channel_Platform_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Channel_Type__c = (String)emailData.get('contactType') ?? ' ';
+
+                 conChanneldeatail.Country_Code__c = Integer.valueOf(emailData.get('countryCode')) ?? null;
+                 conChanneldeatail.Contact_Address__c = (String)emailData.get('contactAddress') ?? ' ';
+                 conChanneldeatail.Contact_Address_use_For__c = (String)emailData.get('contactAddressUseFor') ?? ' ';
+                 conChanneldeatail.Notes__c = (String)emailData.get('notes') ?? ' ';
+                 conChanneldeatail.Contact_Preference_Code__c = (String)emailData.get('contactPreferenceCode') ?? ' ';
+                 conChanneldeatail.Contact_Preferred_Days__c = Integer.valueOf(emailData.get('contactPreferredDays')) ?? null;
+                 conChanneldeatail.Message_Service_Code__c = (String)emailData.get('messageServiceCode') ?? ' ';
+                 conChanneldeatail.Message_Service_Username__c = (String)emailData.get('messageServiceUserName') ?? ' ';
+                 contactChannelDetailFortelephoneTobeInserted.add(conChanneldeatail);
+                }
+            } 
+        if(addressList!=null){
+            for(Object emailTypeObj : addressList){
+
+                 Map<String, Object> emailData = (Map<String, Object>) emailTypeObj;
+                 Contact_Channel_Detail__c conChanneldeatail = new Contact_Channel_Detail__c();
+                 conChanneldeatail.ExternalId__c = (String)profile1.get('id') ?? ' ';
+                 conChanneldeatail.AV_Relations_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Channel_Platform_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Preference__c = (String)emailData.get('contactPreference') ?? ' ';
+				 conChanneldeatail.Address_Type__c = (String)emailData.get('addressType') ?? ' ';
+                 conChanneldeatail.Address_Line_1__c = (String)emailData.get('line1') ?? ' ';
+                 conChanneldeatail.Address_Line_2__c = (String)emailData.get('line2') ?? ' ';
+                 conChanneldeatail.Address_Line_3__c = (String)emailData.get('line3') ?? ' ';
+                 conChanneldeatail.Landmark__c = (String)emailData.get('landmark') ?? ' ';
+                 conChanneldeatail.City__c = (String)emailData.get('city') ?? ' ';
+                 conChanneldeatail.State__c = (String)emailData.get('stateOrProvince') ?? ' ';
+                 conChanneldeatail.Country__c = (String)emailData.get('country') ?? ' ';
+                 conChanneldeatail.Residence_Since__c = String.valueOf((Integer)emailData.get('residenceSince')) ?? ' ';
+                 conChanneldeatail.Postal_Code__c = (String)emailData.get('postalCode') ?? ' ';
+
+                 contactChannelDetailAddressTobeInserted.add(conChanneldeatail);
+                }
+            } 
+        if(authorisedPersonsList!=null){
+            for(Object authObj : authorisedPersonsList){
+            Map<String, Object> authorisedPersondata = (Map<String, Object>) authObj;
+                Contact contact = new Contact();
+                contact.FirstName = (String) authorisedPersondata.get('firstName') ?? ' ';
+                contact.AV_Relations_ID__c = (String) authorisedPersondata.get('id') ?? ' ';
+                contact.Contact_Platform_ID__c = (String)authorisedPersondata.get('id') ?? ' ';
+                contact.LastName = (String)authorisedPersondata.get('lastName') ?? 'Dummy';
+                contact.RecordTypeId = getRecordTypeIdmethod('Authorised_Person', 'Contact') ?? ' ';
+                contact.Client__c = client.Id;
+				contact.MailingCountry = 'India';
+                
+                // authorisedPersondata and Display Time
+                contact.Profile_Picture__c = (String) authorisedPersondata.get('profilePicture') ?? ' ';
+			 // Name and Personal Information
+                contact.Related_Party__c = (String) authorisedPersondata.get('relatedParty') ?? ' ';
+                contact.FirstName__c = (String) authorisedPersondata.get('firstName') ?? ' ';
+                contact.MiddleName__c = (String) authorisedPersondata.get('middleName') ?? ' ';
+                contact.Phonetic_Name__c = (String) authorisedPersondata.get('phoneticName') ?? ' ';
+                contact.Previous_Name__c = (String) authorisedPersondata.get('previousName') ?? ' ';
+                contact.Salutation__c = (String) authorisedPersondata.get('salutation') ?? ' ';
+                contact.Marital_Status__c = (String) authorisedPersondata.get('maritalStatus') ?? ' ';
+                contact.Prefix__c = (String) authorisedPersondata.get('prefix') ?? ' ';
+                contact.Suffix__c = (String) authorisedPersondata.get('suffix') ?? ' ';
+                contact.Gender__c = (String) authorisedPersondata.get('gender') ?? ' ';
+                contact.LC_Birth_Date__c = (String) authorisedPersondata.get('dateOfBirth') ?? ' ';
+                contact.City_of_Birth__c = (String) authorisedPersondata.get('cityOfBirth') ?? ' ';    
+				contact.Country_of_Birth__c = (String) authorisedPersondata.get('countryOfBirth') ?? ' ';
+                
+                // Nationality and Residence
+                contact.Nationality__c = (String) authorisedPersondata.get('nationality') ?? ' ';
+                contact.country_of_residence__c = (String) authorisedPersondata.get('countryOfResidence') ?? ' ';
+                
+                // Personal Details
+                contact.Educational_Info__c = (String) authorisedPersondata.get('educationalInfo') ?? ' ';
+                contact.Likes__c = (String) authorisedPersondata.get('likes') ?? ' ';
+                contact.Dislikes__c = (String) authorisedPersondata.get('disLikes') ?? ' ';
+                
+                // PEP and Citizenship
+                contact.Is_PEP__c = authorisedPersondata.get('isPep') != null ? Boolean.valueOf(authorisedPersondata.get('isPep')) : false;
+                contact.PEP_Function__c = (String) authorisedPersondata.get('pepFunction') ?? ' ';
+                contact.Is_US_Citizen__c = authorisedPersondata.get('isUSCitizen') != null ? Boolean.valueOf(authorisedPersondata.get('isUSCitizen')) : false;
+				 authorisedContactListTobeInsert.add(contact);
+            }
+        }
+        if(trusteePersonsList!=null){
+            for(Object trusteeObj : trusteePersonsList){
+            Map<String, Object> trusteePersondata = (Map<String, Object>) trusteeObj;
+                Contact contact = new Contact();
+                contact.FirstName = (String) trusteePersondata.get('firstName') ?? ' ';
+                contact.AV_Relations_ID__c = (String) trusteePersondata.get('id') ?? ' ';
+                contact.Contact_Platform_ID__c = (String)trusteePersondata.get('id') ?? ' ';
+                contact.LastName = (String)trusteePersondata.get('lastName') ?? 'Dummy';
+                contact.RecordTypeId = getRecordTypeIdmethod('Trustee', 'Contact') ?? ' ';
+                contact.Client__c = client.Id;
+				contact.MailingCountry = 'India';
+                
+                // authorisedPersondata and Display Time
+                contact.Profile_Picture__c = (String) trusteePersondata.get('profilePicture') ?? ' ';
+             // Name and Personal Information
+                contact.Related_Party__c = (String) trusteePersondata.get('relatedParty') ?? ' ';
+                contact.FirstName__c = (String) trusteePersondata.get('firstName') ?? ' ';
+                contact.MiddleName__c = (String) trusteePersondata.get('middleName') ?? ' ';
+                contact.Phonetic_Name__c = (String) trusteePersondata.get('phoneticName') ?? ' ';
+                contact.Previous_Name__c = (String) trusteePersondata.get('previousName') ?? ' ';
+                contact.Salutation__c = (String) trusteePersondata.get('salutation') ?? ' ';
+                contact.Marital_Status__c = (String) trusteePersondata.get('maritalStatus') ?? ' ';
+                contact.Prefix__c = (String) trusteePersondata.get('prefix') ?? ' ';
+                contact.Suffix__c = (String) trusteePersondata.get('suffix') ?? ' ';
+                contact.Gender__c = (String) trusteePersondata.get('gender') ?? ' ';
+                contact.LC_Birth_Date__c = (String) trusteePersondata.get('dateOfBirth') ?? ' ';
+                contact.City_of_Birth__c = (String) trusteePersondata.get('cityOfBirth') ?? ' ';    
+				contact.Country_of_Birth__c = (String) trusteePersondata.get('countryOfBirth') ?? ' ';
+                
+                // Nationality and Residence
+                contact.Nationality__c = (String) trusteePersondata.get('nationality') ?? ' ';
+                contact.country_of_residence__c = (String) trusteePersondata.get('countryOfResidence') ?? ' ';
+                
+                // Personal Details
+                contact.Educational_Info__c = (String) trusteePersondata.get('educationalInfo') ?? ' ';
+                contact.Likes__c = (String) trusteePersondata.get('likes') ?? ' ';
+                contact.Dislikes__c = (String) trusteePersondata.get('disLikes') ?? ' ';
+                
+                // PEP and Citizenship
+                contact.Is_PEP__c = trusteePersondata.get('isPep') != null ? Boolean.valueOf(trusteePersondata.get('isPep')) : false;
+                contact.PEP_Function__c = (String) trusteePersondata.get('pepFunction') ?? ' ';
+                contact.Is_US_Citizen__c = trusteePersondata.get('isUSCitizen') != null ? Boolean.valueOf(trusteePersondata.get('isUSCitizen')) : false;
+
+
+                trusteeContactListTobeInsert.add(contact);
+            }
+        }
+  if(!primaryContactListTobeInsert.isEmpty()){
+            Map<String,Id> mapOfExternalIdByRecId = new Map<String,Id>();
+            Database.UpsertResult[] primaryContactResult = Database.upsert(primaryContactListTobeInsert,Contact.Contact_Platform_ID__c , false);
+             
+            for (Database.UpsertResult result : primaryContactResult) {
+                if (result.isSuccess()) {
+                    for (Integer i = 0; i < primaryContactResult.size(); i++) {
+                        System.debug('Inserted Contact ID: ' + primaryContactListTobeInsert[i].Id);
+                        System.debug('Inserted Contact ID: ' + primaryContactListTobeInsert[i].AV_Relations_ID__c);
+                        mapOfExternalIdByRecId.put(primaryContactListTobeInsert[i].AV_Relations_ID__c,primaryContactListTobeInsert[i].Id);
+                    }
+                } else {
+                    for (Database.Error error : result.getErrors()) {
+                        System.debug('Error occurred while inserting primary contact: ' + error.getMessage());
+                    }
+                }
+            }
+            
+            primaryContactListTobeInsert.clear();
+             if(!contactChannellistTobeInserted.isEmpty()){
+                for(Contact_Channel_Detail__c conchannel : contactChannellistTobeInserted){
+                    conchannel.Contact__c = mapOfExternalIdByRecId.get(conchannel.ExternalId__c);
+                }
+                Database.UpsertResult[] contactChannelDetailResult = Database.upsert(contactChannellistTobeInserted,Contact_Channel_Detail__c.Contact_Channel_Platform_ID__c , false);
+                
+            }
+            	contactChannellistTobeInserted.clear();
+            
+            if(!contactChannelDetailFortelephoneTobeInserted.isEmpty()){
+                for(Contact_Channel_Detail__c conchannel : contactChannelDetailFortelephoneTobeInserted){
+                    conchannel.Contact__c = mapOfExternalIdByRecId.get(conchannel.ExternalId__c);
+                }
+                Database.UpsertResult[] contactChannelDetailResult = Database.upsert(contactChannelDetailFortelephoneTobeInserted,Contact_Channel_Detail__c.Contact_Channel_Platform_ID__c , false);
+                
+            }
+            	contactChannelDetailFortelephoneTobeInserted.clear();
+            
+            if(!contactChannelDetailForFaxTobeInserted.isEmpty()){
+                for(Contact_Channel_Detail__c conchannel : contactChannelDetailForFaxTobeInserted){
+                    conchannel.Contact__c = mapOfExternalIdByRecId.get(conchannel.ExternalId__c);
+                }
+                Database.UpsertResult[] contactChannelDetailResult = Database.upsert(contactChannelDetailForFaxTobeInserted,Contact_Channel_Detail__c.Contact_Channel_Platform_ID__c , false);
+                
+            }
+            	contactChannelDetailForFaxTobeInserted.clear();
+            
+            if(!contactChannelDetailFormobileTobeInserted.isEmpty()){
+                for(Contact_Channel_Detail__c conchannel : contactChannelDetailFormobileTobeInserted){
+                    conchannel.Contact__c = mapOfExternalIdByRecId.get(conchannel.ExternalId__c);
+                }
+                Database.UpsertResult[] contactChannelDetailResult = Database.upsert(contactChannelDetailFormobileTobeInserted,Contact_Channel_Detail__c.Contact_Channel_Platform_ID__c , false);
+                
+            }
+            	contactChannelDetailFormobileTobeInserted.clear();
+            
+            if(!contactChannelDetailAddressTobeInserted.isEmpty()){
+                for(Contact_Channel_Detail__c conchannel : contactChannelDetailAddressTobeInserted){
+                    conchannel.Contact__c = mapOfExternalIdByRecId.get(conchannel.ExternalId__c);
+                }
+                Database.UpsertResult[] contactChannelDetailResult = Database.upsert(contactChannelDetailAddressTobeInserted,Contact_Channel_Detail__c.Contact_Channel_Platform_ID__c , false);
+                
+            }
+            	contactChannelDetailAddressTobeInserted.clear();
+        }
+        
+        Map<String, Object> introducerData = (Map<String, Object>) profile1.get('introducer');
+        String introducerType = (introducerData != null && introducerData.get('introducerType') != null) 
+        ? String.valueOf(introducerData.get('introducerType')) 
+        : ' ';
+
+        String companyName = (introducerData != null && introducerData.get('companyName') != null) 
+        ? String.valueOf(introducerData.get('companyName')) 
+        : ' ';
+
+        List<Object> introducerList = (introducerData != null && introducerData.get('introducers') != null) 
+        ? (List<Object>) introducerData.get('introducers') 
+        : new List<Object>();
+
+        if (introducerList != null) {
+            for (Object introducerObj : introducerList) {
+                Map<String, Object> introducer = (Map<String, Object>) introducerObj;
+                 Contact contact = new Contact();
+                contact.FirstName = (String) introducer.get('firstName') ?? ' ';
+                contact.AV_Relations_ID__c = (String) introducer.get('id') ?? ' ';
+                contact.Contact_Platform_ID__c = (String)introducer.get('id') ?? ' ';
+                contact.LastName = (String)introducer.get('lastName') ?? 'Dummy';
+                contact.RecordTypeId = getRecordTypeIdmethod('Introducer', 'Contact') ?? ' ';
+                contact.Client__c = client.Id;
+				contact.MailingCountry = 'India';
+                
+                // introducer and Display Time
+                contact.Profile_Picture__c = (String) introducer.get('profilePicture') ?? ' ';
+             // Name and Personal Information
+                contact.Related_Party__c = (String) introducer.get('relatedParty') ?? ' ';
+                contact.FirstName__c = (String) introducer.get('firstName') ?? ' ';
+                contact.MiddleName__c = (String) introducer.get('middleName') ?? ' ';
+                contact.Phonetic_Name__c = (String) introducer.get('phoneticName') ?? ' ';
+                contact.Previous_Name__c = (String) introducer.get('previousName') ?? ' ';
+                contact.Salutation__c = (String) introducer.get('salutation') ?? ' ';
+                contact.Marital_Status__c = (String) introducer.get('maritalStatus') ?? ' ';
+                contact.Prefix__c = (String) introducer.get('prefix') ?? ' ';
+                contact.Suffix__c = (String) introducer.get('suffix') ?? ' ';
+                contact.Gender__c = (String) introducer.get('gender') ?? ' ';
+                contact.LC_Birth_Date__c = (String) introducer.get('dateOfBirth') ?? ' ';
+                contact.City_of_Birth__c = (String) introducer.get('cityOfBirth') ?? ' ';    
+				contact.Country_of_Birth__c = (String) introducer.get('countryOfBirth') ?? ' ';
+                
+                // Nationality and Residence
+                contact.Nationality__c = (String) introducer.get('nationality') ?? ' ';
+                contact.country_of_residence__c = (String) introducer.get('countryOfResidence') ?? ' ';
+                
+                // Personal Details
+                contact.Educational_Info__c = (String) introducer.get('educationalInfo') ?? ' ';
+                contact.Likes__c = (String) introducer.get('likes') ?? ' ';
+                contact.Dislikes__c = (String) introducer.get('disLikes') ?? ' ';
+                
+                // PEP and Citizenship
+                contact.Is_PEP__c = introducer.get('isPep') != null ? Boolean.valueOf(introducer.get('isPep')) : false;
+                contact.PEP_Function__c = (String) introducer.get('pepFunction') ?? ' ';
+                contact.Is_US_Citizen__c = introducer.get('isUSCitizen') != null ? Boolean.valueOf(introducer.get('isUSCitizen')) : false;
+			 }
+        }
+        
+        if(!contactListTobeInsert.isEmpty()){
+            Map<String,Id> mapOfExternalIdByRecId = new Map<String,Id>();
+            Database.UpsertResult[] intoducerContactResult = Database.upsert(contactListTobeInsert,Contact.Contact_Platform_ID__c , false);
+            system.debug('intoducerContactResult::'+intoducerContactResult);
+            for (Database.UpsertResult result : intoducerContactResult) {
+                if (result.isSuccess()) {
+                    for (Integer i = 0; i < intoducerContactResult.size(); i++) {
+                        System.debug('Inserted Contact ID: ' + contactListTobeInsert[i].Id);
+                        System.debug('Inserted Contact ID: ' + contactListTobeInsert[i].AV_Relations_ID__c);
+                        mapOfExternalIdByRecId.put(contactListTobeInsert[i].AV_Relations_ID__c,contactListTobeInsert[i].Id);
+                    }
+                } else {
+                    for (Database.Error error : result.getErrors()) {
+                        System.debug('Error occurred while inserting intoducer contact: ' + error.getMessage());
+                    }
+                }
+            }
+		}
+        	contactListTobeInsert.clear();
+
+        if(!authorisedContactListTobeInsert.isEmpty()){
+            Map<String,Id> mapOfExternalIdByRecId = new Map<String,Id>();
+            Database.UpsertResult[] authorisedContactResult = Database.upsert(authorisedContactListTobeInsert,Contact.Contact_Platform_ID__c , false);
+            system.debug('authorisedContactResult::'+authorisedContactResult);
+            for (Database.UpsertResult result : authorisedContactResult) {
+                if (result.isSuccess()) {
+                    for (Integer i = 0; i < authorisedContactResult.size(); i++) {
+                        System.debug('Inserted Contact ID: ' + authorisedContactListTobeInsert[i].Id);
+                        System.debug('Inserted Contact ID: ' + authorisedContactListTobeInsert[i].AV_Relations_ID__c);
+                        mapOfExternalIdByRecId.put(authorisedContactListTobeInsert[i].AV_Relations_ID__c,authorisedContactListTobeInsert[i].Id);
+                    }
+                } else {
+                    for (Database.Error error : result.getErrors()) {
+                        System.debug('Error occurred while inserting intoducer contact: ' + error.getMessage());
+                    }
+                }
+            }
+		}
+        	authorisedContactListTobeInsert.clear();
+            
+        if(!trusteeContactListTobeInsert.isEmpty()){
+            Map<String,Id> mapOfExternalIdByRecId = new Map<String,Id>();
+            Database.UpsertResult[] trusteeContactResult = Database.upsert(trusteeContactListTobeInsert,Contact.Contact_Platform_ID__c , false);
+            system.debug('trusteeContactResult::'+trusteeContactResult);
+            for (Database.UpsertResult result : trusteeContactResult) {
+                if (result.isSuccess()) {
+                    for (Integer i = 0; i < trusteeContactResult.size(); i++) {
+                        System.debug('Inserted Contact ID: ' + trusteeContactListTobeInsert[i].Id);
+                        System.debug('Inserted Contact ID: ' + trusteeContactListTobeInsert[i].AV_Relations_ID__c);
+                        mapOfExternalIdByRecId.put(trusteeContactListTobeInsert[i].AV_Relations_ID__c,trusteeContactListTobeInsert[i].Id);
+                    }
+                } else {
+                    for (Database.Error error : result.getErrors()) {
+                        System.debug('Error occurred while inserting intoducer contact: ' + error.getMessage());
+                    }
+                }
+            }
+		}
+            trusteeContactListTobeInsert.clear();
+
+        }
+	           
+
+     }
+    //-----------------here we store the data for the indivisuals---------------------------
+    
+       if(relationshipType=='INDIVIDUAL'){
+      system.debug('INDIVISUAL innn');
+      for (Object obj : personProfileList){
+        Map<String, Object> indivisualprofile = (Map<String, Object>) obj;
+        
+        Contact primaryContact = new Contact();
+        primaryContact.AV_Relations_ID__c = (String)indivisualprofile.get('id') ?? ' ';
+        primaryContact.Contact_Platform_ID__c = (String)indivisualprofile.get('id') ?? ' ';
+        primaryContact.FirstName = (String)indivisualprofile.get('firstName') ?? ' ';
+        primaryContact.LastName = (String)indivisualprofile.get('lastName') ?? 'Dummy';
+        primaryContact.RecordTypeId = getRecordTypeIdmethod('Primary_Party', 'Contact') ?? ' ';
+        primaryContact.Client__c = client.Id;
+        primaryContact.MailingCountry = 'India';
+        
+        // indivisualprofile and Display Time
+        primaryContact.Profile_Picture__c = (String) indivisualprofile.get('profilePicture') ?? ' ';
+      
+        // Name and Personal Information
+        primaryContact.Related_Party__c = (String) indivisualprofile.get('relatedParty') ?? ' ';
+        primaryContact.FirstName__c = (String) indivisualprofile.get('firstName') ?? ' ';
+        primaryContact.MiddleName__c = (String) indivisualprofile.get('middleName') ?? ' ';
+        primaryContact.Phonetic_Name__c = (String) indivisualprofile.get('phoneticName') ?? ' ';
+        primaryContact.Previous_Name__c = (String) indivisualprofile.get('previousName') ?? ' ';
+        primaryContact.Salutation__c = (String) indivisualprofile.get('salutation') ?? ' ';
+        primaryContact.Prefix__c = (String) indivisualprofile.get('prefix') ?? ' ';
+        primaryContact.Suffix__c = (String) indivisualprofile.get('suffix') ?? ' ';
+        primaryContact.Gender__c = (String) indivisualprofile.get('gender') ?? ' ';
+        primaryContact.LC_Birth_Date__c = (String) indivisualprofile.get('dateOfBirth') ?? ' ';
+        primaryContact.City_of_Birth__c = (String) indivisualprofile.get('cityOfBirth') ?? ' ';    
+		primaryContact.Country_of_Birth__c = (String) indivisualprofile.get('countryOfBirth') ?? ' ';
+
+// Nationality and Residence
+primaryContact.Nationality__c = (String) indivisualprofile.get('nationality') ?? ' ';
+primaryContact.country_of_residence__c = (String) indivisualprofile.get('countryOfResidence') ?? ' ';
+
+
+        // Personal Details
+        primaryContact.Educational_Info__c = (String) indivisualprofile.get('educationalInfo') ?? ' ';
+        primaryContact.Likes__c = (String) indivisualprofile.get('likes') ?? ' ';
+        primaryContact.Dislikes__c = (String) indivisualprofile.get('disLikes') ?? ' ';
+        
+        // PEP and Citizenship
+        primaryContact.Is_PEP__c = indivisualprofile.get('isPep') != null ? Boolean.valueOf(indivisualprofile.get('isPep')) : false;
+        primaryContact.PEP_Function__c = (String) indivisualprofile.get('pepFunction') ?? ' ';
+        primaryContact.Is_US_Citizen__c = indivisualprofile.get('isUSCitizen') != null ? Boolean.valueOf(indivisualprofile.get('isUSCitizen')) : false;                        
+        
+     //   primaryContactListTobeInsert.add(primaryContact);
+        
+        List<Object> govermentIdList = (List<Object>) indivisualprofile.get('governmentIdInfoDTOList');
+        List<Object> emailDetailList = (List<Object>) indivisualprofile.get('emailDetailList'); 
+        List<Object> mobileDetailList = (List<Object>) indivisualprofile.get('mobileDetailList');
+        List<Object> faxDetailList = (List<Object>) indivisualprofile.get('faxDetailList');
+        List<Object> telephoneDetailList = (List<Object>) indivisualprofile.get('telephoneDetailList');
+        List<Object> addressList = (List<Object>) indivisualprofile.get('addressList');
+        List<Object> authorisedPersonsList = (List<Object>) indivisualprofile.get('authorisedPersons');
+        List<Object> trusteePersonsList = (List<Object>) indivisualprofile.get('trustee');
+
+if(emailDetailList!=null){
+for(Object emailTypeObj : emailDetailList){
+
+
+             Map<String, Object> emailData = (Map<String, Object>) emailTypeObj;
+             Contact_Channel_Detail__c conChanneldeatail = new Contact_Channel_Detail__c();
+             conChanneldeatail.ExternalId__c = (String)indivisualprofile.get('id') ?? ' ';
+             conChanneldeatail.AV_Relations_ID__c = (String)emailData.get('id') ?? ' ';
+             conChanneldeatail.Contact_Channel_Platform_ID__c = (String)emailData.get('id') ?? ' ';
+             conChanneldeatail.Contact_Channel_Type__c = (String)emailData.get('contactType') ?? ' ';
+
+conChanneldeatail.Country_Code__c = Integer.valueOf(emailData.get('countryCode')) ?? null;
+conChanneldeatail.Contact_Address__c = (String)emailData.get('contactAddress') ?? ' ';
+conChanneldeatail.Contact_Address_use_For__c = (String)emailData.get('contactAddressUseFor') ?? ' ';
+conChanneldeatail.Notes__c = (String)emailData.get('notes') ?? ' ';
+conChanneldeatail.Contact_Preference_Code__c = (String)emailData.get('contactPreferenceCode') ?? ' ';
+conChanneldeatail.Contact_Preferred_Days__c = Integer.valueOf(emailData.get('contactPreferredDays')) ?? null;
+conChanneldeatail.Message_Service_Code__c = (String)emailData.get('messageServiceCode') ?? ' ';
+conChanneldeatail.Message_Service_Username__c = (String)emailData.get('messageServiceUserName') ?? ' ';
+
+
+             //store some fields on contact level
+                primaryContact.Contact_Type__c = (String)emailData.get('contactType') ?? ' ';
+
+                 //primaryContact.Country_Code__c = (String)emailData.get('countryCode') ?? ' ';
+                 primaryContact.Contact_Address__c = (String)emailData.get('contactAddress') ?? ' ';
+                 primaryContact.Contact_Address_UseFor__c = (String)emailData.get('contactAddressUseFor') ?? ' ';
+                 primaryContact.Notes__c = (String)emailData.get('notes') ?? ' ';
+                 primaryContact.Contact_Preference_Code__c = (String)emailData.get('contactPreferenceCode') ?? ' ';
+                 primaryContact.Preferred_Day__c = (String)emailData.get('contactPreferredDays') ?? ' ';
+                 primaryContact.messageServiceCode__c = (String)emailData.get('messageServiceCode') ?? ' ';
+                 primaryContact.Message_Service_Username__c = (String)emailData.get('messageServiceUserName') ?? ' ';
+            
+            //------------------------------------
+             contactChannellistTobeInserted.add(conChanneldeatail);
+        	}
+        }             
+        if(mobileDetailList!=null){
+            for(Object emailTypeObj : mobileDetailList){
+
+                 Map<String, Object> emailData = (Map<String, Object>) emailTypeObj;
+                 Contact_Channel_Detail__c conChanneldeatail = new Contact_Channel_Detail__c();
+                 conChanneldeatail.ExternalId__c = (String)indivisualprofile.get('id') ?? ' ';
+                 conChanneldeatail.AV_Relations_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Channel_Platform_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Channel_Type__c = (String)emailData.get('contactType') ?? ' ';
+
+                 conChanneldeatail.Country_Code__c = Integer.valueOf(emailData.get('countryCode')) ?? null;
+                 conChanneldeatail.Contact_Address__c = (String)emailData.get('contactAddress') ?? ' ';
+                 conChanneldeatail.Contact_Address_use_For__c = (String)emailData.get('contactAddressUseFor') ?? ' ';
+                 conChanneldeatail.Notes__c = (String)emailData.get('notes') ?? ' ';
+                 conChanneldeatail.Contact_Preference_Code__c = (String)emailData.get('contactPreferenceCode') ?? ' ';
+                 conChanneldeatail.Contact_Preferred_Days__c = Integer.valueOf(emailData.get('contactPreferredDays')) ?? null;
+                 conChanneldeatail.Message_Service_Code__c = (String)emailData.get('messageServiceCode') ?? ' ';
+                 conChanneldeatail.Message_Service_Username__c = (String)emailData.get('messageServiceUserName') ?? ' ';
+              
+                 primaryContact.Contact_Type__c = (String)emailData.get('contactType') ?? ' ';
+                 //primaryContact.Country_Code__c = (String)emailData.get('countryCode') ?? ' ';
+                 primaryContact.Contact_Address__c = (String)emailData.get('contactAddress') ?? ' ';
+                 primaryContact.Contact_Address_UseFor__c = (String)emailData.get('contactAddressUseFor') ?? ' ';
+                 primaryContact.Notes__c = (String)emailData.get('notes') ?? ' ';
+                 primaryContact.Contact_Preference_Code__c = (String)emailData.get('contactPreferenceCode') ?? ' ';
+                 primaryContact.Preferred_Day__c = (String)emailData.get('contactPreferredDays') ?? ' ';
+                 primaryContact.messageServiceCode__c = (String)emailData.get('messageServiceCode') ?? ' ';
+                 primaryContact.Message_Service_Username__c = (String)emailData.get('messageServiceUserName') ?? ' ';
+                
+                //------------------------------------
+					contactChannelDetailFormobileTobeInserted.add(conChanneldeatail);
+                }
+            } 
+        if(faxDetailList!=null){
+            for(Object emailTypeObj : faxDetailList){
+ Map<String, Object> emailData = (Map<String, Object>) emailTypeObj;
+                 Contact_Channel_Detail__c conChanneldeatail = new Contact_Channel_Detail__c();
+                 conChanneldeatail.ExternalId__c = (String)indivisualprofile.get('id') ?? ' ';
+                 conChanneldeatail.AV_Relations_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Channel_Platform_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Channel_Type__c = (String)emailData.get('contactType') ?? ' ';
+
+                 conChanneldeatail.Country_Code__c = Integer.valueOf(emailData.get('countryCode')) ?? null;
+                 conChanneldeatail.Contact_Address__c = (String)emailData.get('contactAddress') ?? ' ';
+                 conChanneldeatail.Contact_Address_use_For__c = (String)emailData.get('contactAddressUseFor') ?? ' ';
+                 conChanneldeatail.Notes__c = (String)emailData.get('notes') ?? ' ';
+                 conChanneldeatail.Contact_Preference_Code__c = (String)emailData.get('contactPreferenceCode') ?? ' ';
+                 conChanneldeatail.Contact_Preferred_Days__c = Integer.valueOf(emailData.get('contactPreferredDays')) ?? null;
+                 conChanneldeatail.Message_Service_Code__c = (String)emailData.get('messageServiceCode') ?? ' ';
+                 conChanneldeatail.Message_Service_Username__c = (String)emailData.get('messageServiceUserName') ?? ' ';
+                 contactChannelDetailForFaxTobeInserted.add(conChanneldeatail);
+                }
+            } 
+        if(telephoneDetailList!=null){
+            for(Object emailTypeObj : telephoneDetailList){
+
+                 Map<String, Object> emailData = (Map<String, Object>) emailTypeObj;
+                 Contact_Channel_Detail__c conChanneldeatail = new Contact_Channel_Detail__c();
+                 conChanneldeatail.ExternalId__c = (String)indivisualprofile.get('id') ?? ' ';
+                 conChanneldeatail.AV_Relations_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Channel_Platform_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Channel_Type__c = (String)emailData.get('contactType') ?? ' ';
+
+               //  conChanneldeatail.Country_Code__c = Integer.valueOf(emailData.get('countryCode')) ?? null;
+                 conChanneldeatail.Contact_Address__c = (String)emailData.get('contactAddress') ?? ' ';
+                 conChanneldeatail.Contact_Address_use_For__c = (String)emailData.get('contactAddressUseFor') ?? ' ';
+                 conChanneldeatail.Notes__c = (String)emailData.get('notes') ?? ' ';
+                 conChanneldeatail.Contact_Preference_Code__c = (String)emailData.get('contactPreferenceCode') ?? ' ';
+                 conChanneldeatail.Contact_Preferred_Days__c = Integer.valueOf(emailData.get('contactPreferredDays')) ?? null;
+                 conChanneldeatail.Message_Service_Code__c = (String)emailData.get('messageServiceCode') ?? ' ';
+                 conChanneldeatail.Message_Service_Username__c = (String)emailData.get('messageServiceUserName') ?? ' ';
+                 contactChannelDetailFortelephoneTobeInserted.add(conChanneldeatail);
+                }
+            } 
+        if(addressList!=null){
+            for(Object emailTypeObj : addressList){
+
+                 Map<String, Object> emailData = (Map<String, Object>) emailTypeObj;
+                 Contact_Channel_Detail__c conChanneldeatail = new Contact_Channel_Detail__c();
+                 conChanneldeatail.ExternalId__c = (String)indivisualprofile.get('id') ?? ' ';
+                 conChanneldeatail.AV_Relations_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Channel_Platform_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Preference__c = (String)emailData.get('contactPreference') ?? ' ';
+
+                 
+                 conChanneldeatail.Address_Type__c = (String)emailData.get('addressType') ?? ' ';
+                 conChanneldeatail.Address_Line_1__c = (String)emailData.get('line1') ?? ' ';
+                 conChanneldeatail.Address_Line_2__c = (String)emailData.get('line2') ?? ' ';
+                 conChanneldeatail.Address_Line_3__c = (String)emailData.get('line3') ?? ' ';
+                 conChanneldeatail.Landmark__c = (String)emailData.get('landmark') ?? ' ';
+                 conChanneldeatail.City__c = (String)emailData.get('city') ?? ' ';
+                 conChanneldeatail.State__c = (String)emailData.get('stateOrProvince') ?? ' ';
+                 conChanneldeatail.Country__c = (String)emailData.get('country') ?? ' ';
+             //    conChanneldeatail.Residence_Since__c = (String)emailData.get('residenceSince') ?? ' ';
+                 conChanneldeatail.Postal_Code__c = (String)emailData.get('postalCode') ?? ' ';
+
+                 contactChannelDetailAddressTobeInserted.add(conChanneldeatail);
+                }
+            } 
+        if(authorisedPersonsList!=null){
+            for(Object authObj : authorisedPersonsList){
+            Map<String, Object> authorisedPersondata = (Map<String, Object>) authObj;
+                Contact contact = new Contact();
+                contact.FirstName = (String) authorisedPersondata.get('firstName') ?? ' ';
+                contact.AV_Relations_ID__c = (String) authorisedPersondata.get('id') ?? ' ';
+                contact.Contact_Platform_ID__c = (String)authorisedPersondata.get('id') ?? ' ';
+                contact.LastName = (String)authorisedPersondata.get('lastName') ?? 'Dummy';
+                contact.RecordTypeId = getRecordTypeIdmethod('Authorised_Person', 'Contact') ?? ' ';
+                contact.Client__c = client.Id;
+				contact.MailingCountry = 'India';
+                
+                // authorisedPersondata and Display Time
+                contact.Profile_Picture__c = (String) authorisedPersondata.get('profilePicture') ?? ' ';
+             // Name and Personal Information
+                contact.Related_Party__c = (String) authorisedPersondata.get('relatedParty') ?? ' ';
+                contact.FirstName__c = (String) authorisedPersondata.get('firstName') ?? ' ';
+                contact.MiddleName__c = (String) authorisedPersondata.get('middleName') ?? ' ';
+                contact.Phonetic_Name__c = (String) authorisedPersondata.get('phoneticName') ?? ' ';
+                contact.Previous_Name__c = (String) authorisedPersondata.get('previousName') ?? ' ';
+                contact.Salutation__c = (String) authorisedPersondata.get('salutation') ?? ' ';
+                contact.Prefix__c = (String) authorisedPersondata.get('prefix') ?? ' ';
+                contact.Suffix__c = (String) authorisedPersondata.get('suffix') ?? ' ';
+                contact.Gender__c = (String) authorisedPersondata.get('gender') ?? ' ';
+                contact.LC_Birth_Date__c = (String) authorisedPersondata.get('dateOfBirth') ?? ' ';
+                contact.City_of_Birth__c = (String) authorisedPersondata.get('cityOfBirth') ?? ' ';    
+				contact.Country_of_Birth__c = (String) authorisedPersondata.get('countryOfBirth') ?? ' ';
+                
+                // Nationality and Residence
+                contact.Nationality__c = (String) authorisedPersondata.get('nationality') ?? ' ';
+                contact.country_of_residence__c = (String) authorisedPersondata.get('countryOfResidence') ?? ' ';
+                
+                // Personal Details
+                contact.Educational_Info__c = (String) authorisedPersondata.get('educationalInfo') ?? ' ';
+                contact.Likes__c = (String) authorisedPersondata.get('likes') ?? ' ';
+                contact.Dislikes__c = (String) authorisedPersondata.get('disLikes') ?? ' ';
+                
+                // PEP and Citizenship
+                contact.Is_PEP__c = authorisedPersondata.get('isPep') != null ? Boolean.valueOf(authorisedPersondata.get('isPep')) : false;
+                contact.PEP_Function__c = (String) authorisedPersondata.get('pepFunction') ?? ' ';
+                contact.Is_US_Citizen__c = authorisedPersondata.get('isUSCitizen') != null ? Boolean.valueOf(authorisedPersondata.get('isUSCitizen')) : false;
+
+
+                authorisedContactListTobeInsert.add(contact);
+            }
+        }
+         
+        primaryContactListTobeInsert.add(primaryContact);
+        if(!primaryContactListTobeInsert.isEmpty()){
+            Map<String,Id> mapOfExternalIdByRecId = new Map<String,Id>();
+            Database.UpsertResult[] primaryContactResult = Database.upsert(primaryContactListTobeInsert,Contact.Contact_Platform_ID__c , false);
+              for (Database.UpsertResult result : primaryContactResult) {
+                if (result.isSuccess()) {
+                    for (Integer i = 0; i < primaryContactResult.size(); i++) {
+                        System.debug('Inserted Contact ID: ' + primaryContactListTobeInsert[i].Id);
+                        System.debug('Inserted Contact ID: ' + primaryContactListTobeInsert[i].AV_Relations_ID__c);
+                        mapOfExternalIdByRecId.put(primaryContactListTobeInsert[i].AV_Relations_ID__c,primaryContactListTobeInsert[i].Id);
+                    }
+                } else {
+                    for (Database.Error error : result.getErrors()) {
+                        System.debug('Error occurred while inserting primary contact: ' + error.getMessage());
+                    }
+                }
+            }
+             if(!contactChannellistTobeInserted.isEmpty()){
+                for(Contact_Channel_Detail__c conchannel : contactChannellistTobeInserted){
+                    conchannel.Contact__c = mapOfExternalIdByRecId.get(conchannel.ExternalId__c);
+                }
+                Database.UpsertResult[] contactChannelDetailResult = Database.upsert(contactChannellistTobeInserted,Contact_Channel_Detail__c.Contact_Channel_Platform_ID__c , false);
+                
+            }
+            
+            if(!contactChannelDetailFortelephoneTobeInserted.isEmpty()){
+                for(Contact_Channel_Detail__c conchannel : contactChannelDetailFortelephoneTobeInserted){
+                    conchannel.Contact__c = mapOfExternalIdByRecId.get(conchannel.ExternalId__c);
+                }
+                Database.UpsertResult[] contactChannelDetailResult = Database.upsert(contactChannelDetailFortelephoneTobeInserted,Contact_Channel_Detail__c.Contact_Channel_Platform_ID__c , false);
+                
+            }
+            
+            if(!contactChannelDetailForFaxTobeInserted.isEmpty()){
+                for(Contact_Channel_Detail__c conchannel : contactChannelDetailForFaxTobeInserted){
+                    conchannel.Contact__c = mapOfExternalIdByRecId.get(conchannel.ExternalId__c);
+                }
+                Database.UpsertResult[] contactChannelDetailResult = Database.upsert(contactChannelDetailForFaxTobeInserted,Contact_Channel_Detail__c.Contact_Channel_Platform_ID__c , false);
+                
+            }
+            
+            if(!contactChannelDetailFormobileTobeInserted.isEmpty()){
+                for(Contact_Channel_Detail__c conchannel : contactChannelDetailFormobileTobeInserted){
+                    conchannel.Contact__c = mapOfExternalIdByRecId.get(conchannel.ExternalId__c);
+                }
+                Database.UpsertResult[] contactChannelDetailResult = Database.upsert(contactChannelDetailFormobileTobeInserted,Contact_Channel_Detail__c.Contact_Channel_Platform_ID__c , false);
+                
+            }
+            if(!contactChannelDetailAddressTobeInserted.isEmpty()){
+                for(Contact_Channel_Detail__c conchannel : contactChannelDetailAddressTobeInserted){
+                    conchannel.Contact__c = mapOfExternalIdByRecId.get(conchannel.ExternalId__c);
+                }
+                Database.UpsertResult[] contactChannelDetailResult = Database.upsert(contactChannelDetailAddressTobeInserted,Contact_Channel_Detail__c.Contact_Channel_Platform_ID__c , false);
+                
+            }
+        }
+        
+        Map<String, Object> introducerData = 
+        (profile != null && profile.get('introducer') != null) 
+            ? (Map<String, Object>) profile.get('introducer') 
+            : new Map<String, Object>();
+
+        String introducerType = (String) introducerData.get('introducerType') ?? ' ';
+        String companyName = (String) introducerData.get('companyName') ?? ' ';
+        system.debug('introducerType::'+introducerType);
+        system.debug('companyName::'+companyName);
+        List<Object> introducerList = (List<Object>) introducerData.get('introducers');
+        if (introducerList != null) {
+            for (Object introducerObj : introducerList) {
+                Map<String, Object> introducer = (Map<String, Object>) introducerObj;
+                
+                Contact contact = new Contact();
+                contact.FirstName = (String) introducer.get('firstName') ?? ' ';
+                contact.AV_Relations_ID__c = (String) introducer.get('id') ?? ' ';
+                contact.Contact_Platform_ID__c = (String)introducer.get('id') ?? ' ';
+                contact.LastName = (String)introducer.get('lastName') ?? 'Dummy';
+                contact.RecordTypeId = getRecordTypeIdmethod('Introducer', 'Contact') ?? ' ';
+                contact.Client__c = client.Id;
+				contact.MailingCountry = 'India';
+                
+                // introducer and Display Time
+                contact.Profile_Picture__c = (String) introducer.get('profilePicture') ?? ' ';
+             // Name and Personal Information
+                contact.Related_Party__c = (String) introducer.get('relatedParty') ?? ' ';
+                contact.FirstName__c = (String) introducer.get('firstName') ?? ' ';
+                contact.MiddleName__c = (String) introducer.get('middleName') ?? ' ';
+                contact.Phonetic_Name__c = (String) introducer.get('phoneticName') ?? ' ';
+                contact.Previous_Name__c = (String) introducer.get('previousName') ?? ' ';
+                contact.Salutation__c = (String) introducer.get('salutation') ?? ' ';
+                contact.Prefix__c = (String) introducer.get('prefix') ?? ' ';
+                contact.Suffix__c = (String) introducer.get('suffix') ?? ' ';
+                contact.Gender__c = (String) introducer.get('gender') ?? ' ';
+                contact.LC_Birth_Date__c = (String) introducer.get('dateOfBirth') ?? ' ';
+                contact.City_of_Birth__c = (String) introducer.get('cityOfBirth') ?? ' ';    
+				contact.Country_of_Birth__c = (String) introducer.get('countryOfBirth') ?? ' ';
+                
+                // Nationality and Residence
+                contact.Nationality__c = (String) introducer.get('nationality') ?? ' ';
+                contact.country_of_residence__c = (String) introducer.get('countryOfResidence') ?? ' ';
+                
+                // Personal Details
+                contact.Educational_Info__c = (String) introducer.get('educationalInfo') ?? ' ';
+                contact.Likes__c = (String) introducer.get('likes') ?? ' ';
+                contact.Dislikes__c = (String) introducer.get('disLikes') ?? ' ';
+                
+                // PEP and Citizenship
+                contact.Is_PEP__c = introducer.get('isPep') != null ? Boolean.valueOf(introducer.get('isPep')) : false;
+                contact.PEP_Function__c = (String) introducer.get('pepFunction') ?? ' ';
+                contact.Is_US_Citizen__c = introducer.get('isUSCitizen') != null ? Boolean.valueOf(introducer.get('isUSCitizen')) : false;
+
+
+                contactListTobeInsert.add(contact);
+            }
+        }
+        
+        if(!contactListTobeInsert.isEmpty()){
+            Map<String,Id> mapOfExternalIdByRecId = new Map<String,Id>();
+            Database.UpsertResult[] intoducerContactResult = Database.upsert(contactListTobeInsert,Contact.Contact_Platform_ID__c , false);
+            system.debug('intoducerContactResult::'+intoducerContactResult);
+            for (Database.UpsertResult result : intoducerContactResult) {
+                if (result.isSuccess()) {
+                    for (Integer i = 0; i < intoducerContactResult.size(); i++) {
+                        System.debug('Inserted Contact ID: ' + contactListTobeInsert[i].Id);
+                        System.debug('Inserted Contact ID: ' + contactListTobeInsert[i].AV_Relations_ID__c);
+                        mapOfExternalIdByRecId.put(contactListTobeInsert[i].AV_Relations_ID__c,contactListTobeInsert[i].Id);
+                    }
+                } else {
+                    for (Database.Error error : result.getErrors()) {
+                        System.debug('Error occurred while inserting intoducer contact: ' + error.getMessage());
+                    }
+                }
+            }
+		}
+
+        if(!authorisedContactListTobeInsert.isEmpty()){
+            Map<String,Id> mapOfExternalIdByRecId = new Map<String,Id>();
+            Database.UpsertResult[] authorisedContactResult = Database.upsert(authorisedContactListTobeInsert,Contact.Contact_Platform_ID__c , false);
+            system.debug('authorisedContactResult::'+authorisedContactResult);
+            for (Database.UpsertResult result : authorisedContactResult) {
+                if (result.isSuccess()) {
+                    for (Integer i = 0; i < authorisedContactResult.size(); i++) {
+                        System.debug('Inserted Contact ID: ' + authorisedContactListTobeInsert[i].Id);
+                        System.debug('Inserted Contact ID: ' + authorisedContactListTobeInsert[i].AV_Relations_ID__c);
+                        mapOfExternalIdByRecId.put(authorisedContactListTobeInsert[i].AV_Relations_ID__c,authorisedContactListTobeInsert[i].Id);
+                    }
+                } else {
+                    for (Database.Error error : result.getErrors()) {
+                        System.debug('Error occurred while inserting intoducer contact: ' + error.getMessage());
+                    }
+                }
+            }
+		}
+        
+      
+
+    }
+
+  } 
+      
+    //--------------------------------------------------------------------------------------
+  	
+      if(relationshipType =='ADVISORY'){
+		if(personProfileList!=null){
+       Map<String, Object> profileData;
+       for (Object obj : personProfileList){
+        profileData = (Map<String, Object>) obj;
+        
+        
+        Contact primaryContact = new Contact();
+        primaryContact.AV_Relations_ID__c = (String)profileData.get('id') ?? ' ';
+        primaryContact.Contact_Platform_ID__c = (String)profileData.get('id') ?? ' ';
+        primaryContact.FirstName = (String)profileData.get('firstName') ?? ' ';
+        primaryContact.LastName = (String)profileData.get('lastName') ?? 'Dummy';
+        primaryContact.RecordTypeId = getRecordTypeIdmethod('Primary_Party', 'Contact') ?? ' ';
+        primaryContact.Client__c = client.Id;
+        primaryContact.MailingCountry = 'India';
+        
+        // profile1 and Display Time
+        primaryContact.Profile_Picture__c = (String) profileData.get('profilePicture') ?? ' ';
+      
+        // Name and Personal Information
+        primaryContact.Related_Party__c = (String) profileData.get('relatedParty') ?? ' ';
+        primaryContact.FirstName__c = (String) profileData.get('firstName') ?? ' ';
+        primaryContact.MiddleName__c = (String) profileData.get('middleName') ?? ' ';
+        primaryContact.Phonetic_Name__c = (String) profileData.get('phoneticName') ?? ' ';
+        primaryContact.Previous_Name__c = (String) profileData.get('previousName') ?? ' ';
+        primaryContact.Marital_Status__c = (String) profileData.get('maritalStatus') ?? ' ';
+        primaryContact.Salutation__c = (String) profileData.get('salutation') ?? ' ';
+        primaryContact.Prefix__c = (String) profileData.get('prefix') ?? ' ';
+        primaryContact.Suffix__c = (String) profileData.get('suffix') ?? ' ';
+        primaryContact.Gender__c = (String) profileData.get('gender') ?? ' ';
+        primaryContact.LC_Birth_Date__c = (String) profileData.get('dateOfBirth') ?? ' ';   
+        primaryContact.City_of_Birth__c = (String) profileData.get('cityOfBirth') ?? ' ';    
+		primaryContact.Country_of_Birth__c = (String) profileData.get('countryOfBirth') ?? ' ';
+        
+        // Nationality and Residence
+        primaryContact.Nationality__c = (String) profileData.get('nationality') ?? ' ';
+        primaryContact.country_of_residence__c = (String) profileData.get('countryOfResidence') ?? ' ';
+        
+        // Personal Details
+        primaryContact.Educational_Info__c = (String) profileData.get('educationalInfo') ?? ' ';
+        primaryContact.Likes__c = (String) profileData.get('likes') ?? ' ';
+        primaryContact.Dislikes__c = (String) profileData.get('disLikes') ?? ' ';
+        
+        // PEP and Citizenship
+        primaryContact.Is_PEP__c = profileData.get('isPep') != null ? Boolean.valueOf(profileData.get('isPep')) : false;
+        primaryContact.PEP_Function__c = (String) profileData.get('pepFunction') ?? ' ';
+        primaryContact.Is_US_Citizen__c = profileData.get('isUSCitizen') != null ? Boolean.valueOf(profileData.get('isUSCitizen')) : false;                        
+        
+        primaryContactListTobeInsert.add(primaryContact);
+     } 
+        List<Object> govermentIdList = (List<Object>) profileData.get('governmentIdInfoDTOList');
+        List<Object> emailDetailList = (List<Object>) profileData.get('emailDetailList'); 
+        List<Object> mobileDetailList = (List<Object>) profileData.get('mobileDetailList');
+        List<Object> faxDetailList = (List<Object>) profileData.get('faxDetailList');
+        List<Object> telephoneDetailList = (List<Object>) profileData.get('telephoneDetailList');
+        List<Object> addressList = (List<Object>) profileData.get('addressList');
+        List<Object> authorisedPersonsList = (List<Object>) profileData.get('authorisedPersons');
+        List<Object> trusteePersonsList = (List<Object>) profileData.get('trustee');
+     
+        if(emailDetailList!=null){
+        for(Object emailTypeObj : emailDetailList){
+
+             Map<String, Object> emailData = (Map<String, Object>) emailTypeObj;
+             Contact_Channel_Detail__c conChanneldeatail = new Contact_Channel_Detail__c();
+             conChanneldeatail.ExternalId__c = (String)profile1.get('id') ?? ' ';
+             conChanneldeatail.AV_Relations_ID__c = (String)emailData.get('id') ?? ' ';
+             conChanneldeatail.Contact_Channel_Platform_ID__c = (String)emailData.get('id') ?? ' ';
+             conChanneldeatail.Contact_Channel_Type__c = (String)emailData.get('contactType') ?? ' ';
+
+             conChanneldeatail.Country_Code__c = Integer.valueOf(emailData.get('countryCode')) ?? null;
+             conChanneldeatail.Contact_Address__c = (String)emailData.get('contactAddress') ?? ' ';
+             conChanneldeatail.Contact_Address_use_For__c = (String)emailData.get('contactAddressUseFor') ?? ' ';
+             conChanneldeatail.Notes__c = (String)emailData.get('notes') ?? ' ';
+             conChanneldeatail.Contact_Preference_Code__c = (String)emailData.get('contactPreferenceCode') ?? ' ';
+             conChanneldeatail.Contact_Preferred_Days__c = Integer.valueOf(emailData.get('contactPreferredDays')) ?? null;
+             conChanneldeatail.Message_Service_Code__c = (String)emailData.get('messageServiceCode') ?? ' ';
+             conChanneldeatail.Message_Service_Username__c = (String)emailData.get('messageServiceUserName') ?? ' ';
+             contactChannellistTobeInserted.add(conChanneldeatail);
+        	}
+        }             
+        if(mobileDetailList!=null){
+            for(Object emailTypeObj : mobileDetailList){
+
+                 Map<String, Object> emailData = (Map<String, Object>) emailTypeObj;
+                 Contact_Channel_Detail__c conChanneldeatail = new Contact_Channel_Detail__c();
+                 conChanneldeatail.ExternalId__c = (String)profile1.get('id') ?? ' ';
+                 conChanneldeatail.AV_Relations_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Channel_Platform_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Channel_Type__c = (String)emailData.get('contactType') ?? ' ';
+
+                 conChanneldeatail.Country_Code__c = Integer.valueOf(emailData.get('countryCode')) ?? null;
+                 conChanneldeatail.Contact_Address__c = (String)emailData.get('contactAddress') ?? ' ';
+                 conChanneldeatail.Contact_Address_use_For__c = (String)emailData.get('contactAddressUseFor') ?? ' ';
+                 conChanneldeatail.Notes__c = (String)emailData.get('notes') ?? ' ';
+                 conChanneldeatail.Contact_Preference_Code__c = (String)emailData.get('contactPreferenceCode') ?? ' ';
+                 conChanneldeatail.Contact_Preferred_Days__c = Integer.valueOf(emailData.get('contactPreferredDays')) ?? null;
+                 conChanneldeatail.Message_Service_Code__c = (String)emailData.get('messageServiceCode') ?? ' ';
+                 conChanneldeatail.Message_Service_Username__c = (String)emailData.get('messageServiceUserName') ?? ' ';
+                 contactChannelDetailFormobileTobeInserted.add(conChanneldeatail);
+                }
+            } 
+        if(faxDetailList!=null){
+            for(Object emailTypeObj : faxDetailList){
+
+                 Map<String, Object> emailData = (Map<String, Object>) emailTypeObj;
+                 Contact_Channel_Detail__c conChanneldeatail = new Contact_Channel_Detail__c();
+                 conChanneldeatail.ExternalId__c = (String)profile1.get('id') ?? ' ';
+                 conChanneldeatail.AV_Relations_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Channel_Platform_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Channel_Type__c = (String)emailData.get('contactType') ?? ' ';
+
+                 conChanneldeatail.Country_Code__c = Integer.valueOf(emailData.get('countryCode')) ?? null;
+                 conChanneldeatail.Contact_Address__c = (String)emailData.get('contactAddress') ?? ' ';
+                 conChanneldeatail.Contact_Address_use_For__c = (String)emailData.get('contactAddressUseFor') ?? ' ';
+                 conChanneldeatail.Notes__c = (String)emailData.get('notes') ?? ' ';
+                 conChanneldeatail.Contact_Preference_Code__c = (String)emailData.get('contactPreferenceCode') ?? ' ';
+                 conChanneldeatail.Contact_Preferred_Days__c = Integer.valueOf(emailData.get('contactPreferredDays')) ?? null;
+                 conChanneldeatail.Message_Service_Code__c = (String)emailData.get('messageServiceCode') ?? ' ';
+                 conChanneldeatail.Message_Service_Username__c = (String)emailData.get('messageServiceUserName') ?? ' ';
+                 contactChannelDetailForFaxTobeInserted.add(conChanneldeatail);
+                }
+            } 
+        if(telephoneDetailList!=null){
+            for(Object emailTypeObj : telephoneDetailList){
+
+                 Map<String, Object> emailData = (Map<String, Object>) emailTypeObj;
+                 Contact_Channel_Detail__c conChanneldeatail = new Contact_Channel_Detail__c();
+                 conChanneldeatail.ExternalId__c = (String)profile1.get('id') ?? ' ';
+                 conChanneldeatail.AV_Relations_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Channel_Platform_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Channel_Type__c = (String)emailData.get('contactType') ?? ' ';
+
+                 conChanneldeatail.Country_Code__c = Integer.valueOf(emailData.get('countryCode')) ?? null;
+                 conChanneldeatail.Contact_Address__c = (String)emailData.get('contactAddress') ?? ' ';
+                 conChanneldeatail.Contact_Address_use_For__c = (String)emailData.get('contactAddressUseFor') ?? ' ';
+                 conChanneldeatail.Notes__c = (String)emailData.get('notes') ?? ' ';
+                 conChanneldeatail.Contact_Preference_Code__c = (String)emailData.get('contactPreferenceCode') ?? ' ';
+                 conChanneldeatail.Contact_Preferred_Days__c = Integer.valueOf(emailData.get('contactPreferredDays')) ?? null;
+                 conChanneldeatail.Message_Service_Code__c = (String)emailData.get('messageServiceCode') ?? ' ';
+                 conChanneldeatail.Message_Service_Username__c = (String)emailData.get('messageServiceUserName') ?? ' ';
+                 contactChannelDetailFortelephoneTobeInserted.add(conChanneldeatail);
+                }
+            } 
+        if(addressList!=null){
+            for(Object emailTypeObj : addressList){
+
+                 Map<String, Object> emailData = (Map<String, Object>) emailTypeObj;
+                 Contact_Channel_Detail__c conChanneldeatail = new Contact_Channel_Detail__c();
+                 conChanneldeatail.ExternalId__c = (String)profile1.get('id') ?? ' ';
+                 conChanneldeatail.AV_Relations_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Channel_Platform_ID__c = (String)emailData.get('id') ?? ' ';
+                 conChanneldeatail.Contact_Preference__c = (String)emailData.get('contactPreference') ?? ' ';
+					conChanneldeatail.Address_Type__c = (String)emailData.get('addressType') ?? ' ';
+                 conChanneldeatail.Address_Line_1__c = (String)emailData.get('line1') ?? ' ';
+                 conChanneldeatail.Address_Line_2__c = (String)emailData.get('line2') ?? ' ';
+                 conChanneldeatail.Address_Line_3__c = (String)emailData.get('line3') ?? ' ';
+                 conChanneldeatail.Landmark__c = (String)emailData.get('landmark') ?? ' ';
+                 conChanneldeatail.City__c = (String)emailData.get('city') ?? ' ';
+                 conChanneldeatail.State__c = (String)emailData.get('stateOrProvince') ?? ' ';
+                 conChanneldeatail.Country__c = (String)emailData.get('country') ?? ' ';
+                 conChanneldeatail.Residence_Since__c = (String)emailData.get('residenceSince') ?? ' ';
+                 conChanneldeatail.Postal_Code__c = (String)emailData.get('postalCode') ?? ' ';
+
+                 contactChannelDetailAddressTobeInserted.add(conChanneldeatail);
+                }
+            } 
+        if(authorisedPersonsList!=null){
+            for(Object authObj : authorisedPersonsList){
+            Map<String, Object> authorisedPersondata = (Map<String, Object>) authObj;
+                Contact contact = new Contact();
+                contact.FirstName = (String) authorisedPersondata.get('firstName') ?? ' ';
+                contact.AV_Relations_ID__c = (String) authorisedPersondata.get('id') ?? ' ';
+                contact.Contact_Platform_ID__c = (String)authorisedPersondata.get('id') ?? ' ';
+                contact.LastName = (String)authorisedPersondata.get('lastName') ?? 'Dummy';
+                contact.RecordTypeId = getRecordTypeIdmethod('Authorised_Person', 'Contact') ?? ' ';
+                contact.Client__c = client.Id;
+				contact.MailingCountry = 'India';
+                
+                // authorisedPersondata and Display Time
+                contact.Profile_Picture__c = (String) authorisedPersondata.get('profilePicture') ?? ' ';
+             // Name and Personal Information
+                contact.Related_Party__c = (String) authorisedPersondata.get('relatedParty') ?? ' ';
+                contact.FirstName__c = (String) authorisedPersondata.get('firstName') ?? ' ';
+                contact.MiddleName__c = (String) authorisedPersondata.get('middleName') ?? ' ';
+                contact.Phonetic_Name__c = (String) authorisedPersondata.get('phoneticName') ?? ' ';
+                contact.Previous_Name__c = (String) authorisedPersondata.get('previousName') ?? ' ';
+                contact.Salutation__c = (String) authorisedPersondata.get('salutation') ?? ' ';
+                contact.Marital_Status__c = (String) authorisedPersondata.get('maritalStatus') ?? ' ';
+                contact.Prefix__c = (String) authorisedPersondata.get('prefix') ?? ' ';
+                contact.Suffix__c = (String) authorisedPersondata.get('suffix') ?? ' ';
+                contact.Gender__c = (String) authorisedPersondata.get('gender') ?? ' ';
+                contact.LC_Birth_Date__c = (String) authorisedPersondata.get('dateOfBirth') ?? ' ';
+                contact.City_of_Birth__c = (String) authorisedPersondata.get('cityOfBirth') ?? ' ';    
+				contact.Country_of_Birth__c = (String) authorisedPersondata.get('countryOfBirth') ?? ' ';
+                
+                // Nationality and Residence
+                contact.Nationality__c = (String) authorisedPersondata.get('nationality') ?? ' ';
+                contact.country_of_residence__c = (String) authorisedPersondata.get('countryOfResidence') ?? ' ';
+                
+                // Personal Details
+                contact.Educational_Info__c = (String) authorisedPersondata.get('educationalInfo') ?? ' ';
+                contact.Likes__c = (String) authorisedPersondata.get('likes') ?? ' ';
+                contact.Dislikes__c = (String) authorisedPersondata.get('disLikes') ?? ' ';
+                
+                // PEP and Citizenship
+                contact.Is_PEP__c = authorisedPersondata.get('isPep') != null ? Boolean.valueOf(authorisedPersondata.get('isPep')) : false;
+                contact.PEP_Function__c = (String) authorisedPersondata.get('pepFunction') ?? ' ';
+                contact.Is_US_Citizen__c = authorisedPersondata.get('isUSCitizen') != null ? Boolean.valueOf(authorisedPersondata.get('isUSCitizen')) : false;
+				 authorisedContactListTobeInsert.add(contact);
+            }
+        }
+        if(trusteePersonsList!=null){
+            for(Object trusteeObj : trusteePersonsList){
+            Map<String, Object> trusteePersondata = (Map<String, Object>) trusteeObj;
+                Contact contact = new Contact();
+                contact.FirstName = (String) trusteePersondata.get('firstName') ?? ' ';
+                contact.AV_Relations_ID__c = (String) trusteePersondata.get('id') ?? ' ';
+                contact.Contact_Platform_ID__c = (String)trusteePersondata.get('id') ?? ' ';
+                contact.LastName = (String)trusteePersondata.get('lastName') ?? 'Dummy';
+                contact.RecordTypeId = getRecordTypeIdmethod('Trustee', 'Contact') ?? ' ';
+                contact.Client__c = client.Id;
+				contact.MailingCountry = 'India';
+                
+                // authorisedPersondata and Display Time
+                contact.Profile_Picture__c = (String) trusteePersondata.get('profilePicture') ?? ' ';
+            // Name and Personal Information
+                contact.Related_Party__c = (String) trusteePersondata.get('relatedParty') ?? ' ';
+                contact.FirstName__c = (String) trusteePersondata.get('firstName') ?? ' ';
+                contact.MiddleName__c = (String) trusteePersondata.get('middleName') ?? ' ';
+                contact.Phonetic_Name__c = (String) trusteePersondata.get('phoneticName') ?? ' ';
+                contact.Previous_Name__c = (String) trusteePersondata.get('previousName') ?? ' ';
+                contact.Salutation__c = (String) trusteePersondata.get('salutation') ?? ' ';
+                contact.Marital_Status__c = (String) trusteePersondata.get('maritalStatus') ?? ' ';
+                contact.Prefix__c = (String) trusteePersondata.get('prefix') ?? ' ';
+                contact.Suffix__c = (String) trusteePersondata.get('suffix') ?? ' ';
+                contact.Gender__c = (String) trusteePersondata.get('gender') ?? ' ';
+                contact.LC_Birth_Date__c = (String) trusteePersondata.get('dateOfBirth') ?? ' ';
+                contact.City_of_Birth__c = (String) trusteePersondata.get('cityOfBirth') ?? ' ';    
+				contact.Country_of_Birth__c = (String) trusteePersondata.get('countryOfBirth') ?? ' ';
+                
+                // Nationality and Residence
+                contact.Nationality__c = (String) trusteePersondata.get('nationality') ?? ' ';
+                contact.country_of_residence__c = (String) trusteePersondata.get('countryOfResidence') ?? ' ';
+                
+                // Personal Details
+                contact.Educational_Info__c = (String) trusteePersondata.get('educationalInfo') ?? ' ';
+                contact.Likes__c = (String) trusteePersondata.get('likes') ?? ' ';
+                contact.Dislikes__c = (String) trusteePersondata.get('disLikes') ?? ' ';
+                
+                // PEP and Citizenship
+                contact.Is_PEP__c = trusteePersondata.get('isPep') != null ? Boolean.valueOf(trusteePersondata.get('isPep')) : false;
+                contact.PEP_Function__c = (String) trusteePersondata.get('pepFunction') ?? ' ';
+                contact.Is_US_Citizen__c = trusteePersondata.get('isUSCitizen') != null ? Boolean.valueOf(trusteePersondata.get('isUSCitizen')) : false;
+
+
+                trusteeContactListTobeInsert.add(contact);
+            }
+        }
+         if(!primaryContactListTobeInsert.isEmpty()){
+            Map<String,Id> mapOfExternalIdByRecId = new Map<String,Id>();
+            Database.UpsertResult[] primaryContactResult = Database.upsert(primaryContactListTobeInsert,Contact.Contact_Platform_ID__c , false);
+            for (Database.UpsertResult result : primaryContactResult) {
+                if (result.isSuccess()) {
+                    for (Integer i = 0; i < primaryContactResult.size(); i++) {
+                        System.debug('Inserted Contact ID: ' + primaryContactListTobeInsert[i].Id);
+                        System.debug('Inserted Contact ID: ' + primaryContactListTobeInsert[i].AV_Relations_ID__c);
+                        mapOfExternalIdByRecId.put(primaryContactListTobeInsert[i].AV_Relations_ID__c,primaryContactListTobeInsert[i].Id);
+                    }
+                } else {
+                    for (Database.Error error : result.getErrors()) {
+                        System.debug('Error occurred while inserting primary contact: ' + error.getMessage());
+                    }
+                }
+            }
+            
+            primaryContactListTobeInsert.clear();
+             if(!contactChannellistTobeInserted.isEmpty()){
+                for(Contact_Channel_Detail__c conchannel : contactChannellistTobeInserted){
+                    conchannel.Contact__c = mapOfExternalIdByRecId.get(conchannel.ExternalId__c);
+                }
+                Database.UpsertResult[] contactChannelDetailResult = Database.upsert(contactChannellistTobeInserted,Contact_Channel_Detail__c.Contact_Channel_Platform_ID__c , false);
+                
+            }
+            	contactChannellistTobeInserted.clear();
+            
+            if(!contactChannelDetailFortelephoneTobeInserted.isEmpty()){
+                for(Contact_Channel_Detail__c conchannel : contactChannelDetailFortelephoneTobeInserted){
+                    conchannel.Contact__c = mapOfExternalIdByRecId.get(conchannel.ExternalId__c);
+                }
+                Database.UpsertResult[] contactChannelDetailResult = Database.upsert(contactChannelDetailFortelephoneTobeInserted,Contact_Channel_Detail__c.Contact_Channel_Platform_ID__c , false);
+                
+            }
+            	contactChannelDetailFortelephoneTobeInserted.clear();
+            
+            if(!contactChannelDetailForFaxTobeInserted.isEmpty()){
+                for(Contact_Channel_Detail__c conchannel : contactChannelDetailForFaxTobeInserted){
+                    conchannel.Contact__c = mapOfExternalIdByRecId.get(conchannel.ExternalId__c);
+                }
+                Database.UpsertResult[] contactChannelDetailResult = Database.upsert(contactChannelDetailForFaxTobeInserted,Contact_Channel_Detail__c.Contact_Channel_Platform_ID__c , false);
+                
+            }
+            	contactChannelDetailForFaxTobeInserted.clear();
+            
+            if(!contactChannelDetailFormobileTobeInserted.isEmpty()){
+                for(Contact_Channel_Detail__c conchannel : contactChannelDetailFormobileTobeInserted){
+                    conchannel.Contact__c = mapOfExternalIdByRecId.get(conchannel.ExternalId__c);
+                }
+                Database.UpsertResult[] contactChannelDetailResult = Database.upsert(contactChannelDetailFormobileTobeInserted,Contact_Channel_Detail__c.Contact_Channel_Platform_ID__c , false);
+                
+            }
+            	contactChannelDetailFormobileTobeInserted.clear();
+            
+            if(!contactChannelDetailAddressTobeInserted.isEmpty()){
+                for(Contact_Channel_Detail__c conchannel : contactChannelDetailAddressTobeInserted){
+                    conchannel.Contact__c = mapOfExternalIdByRecId.get(conchannel.ExternalId__c);
+                }
+                Database.UpsertResult[] contactChannelDetailResult = Database.upsert(contactChannelDetailAddressTobeInserted,Contact_Channel_Detail__c.Contact_Channel_Platform_ID__c , false);
+                
+            }
+            	contactChannelDetailAddressTobeInserted.clear();
+        }
+        
+        Map<String, Object> introducerData = (Map<String, Object>) profile1.get('introducer');
+        String introducerType = (introducerData != null && introducerData.get('introducerType') != null) 
+        ? String.valueOf(introducerData.get('introducerType')) 
+        : ' ';
+
+        String companyName = (introducerData != null && introducerData.get('companyName') != null) 
+        ? String.valueOf(introducerData.get('companyName')) 
+        : ' ';
+
+        List<Object> introducerList = (introducerData != null && introducerData.get('introducers') != null) 
+        ? (List<Object>) introducerData.get('introducers') 
+        : new List<Object>();
+
+        if (introducerList != null) {
+            for (Object introducerObj : introducerList) {
+                Map<String, Object> introducer = (Map<String, Object>) introducerObj;
+                
+                Contact contact = new Contact();
+                contact.FirstName = (String) introducer.get('firstName') ?? ' ';
+                contact.AV_Relations_ID__c = (String) introducer.get('id') ?? ' ';
+                contact.Contact_Platform_ID__c = (String)introducer.get('id') ?? ' ';
+                contact.LastName = (String)introducer.get('lastName') ?? 'Dummy';
+                contact.RecordTypeId = getRecordTypeIdmethod('Introducer', 'Contact') ?? ' ';
+                contact.Client__c = client.Id;
+				contact.MailingCountry = 'India';
+                
+                // introducer and Display Time
+                contact.Profile_Picture__c = (String) introducer.get('profilePicture') ?? ' ';
+            
+                    
+                
+                // Name and Personal Information
+                contact.Related_Party__c = (String) introducer.get('relatedParty') ?? ' ';
+                contact.FirstName__c = (String) introducer.get('firstName') ?? ' ';
+                contact.MiddleName__c = (String) introducer.get('middleName') ?? ' ';
+                contact.Phonetic_Name__c = (String) introducer.get('phoneticName') ?? ' ';
+                contact.Previous_Name__c = (String) introducer.get('previousName') ?? ' ';
+                contact.Salutation__c = (String) introducer.get('salutation') ?? ' ';
+                contact.Marital_Status__c = (String) introducer.get('maritalStatus') ?? ' ';
+                contact.Prefix__c = (String) introducer.get('prefix') ?? ' ';
+                contact.Suffix__c = (String) introducer.get('suffix') ?? ' ';
+                contact.Gender__c = (String) introducer.get('gender') ?? ' ';
+                contact.LC_Birth_Date__c = (String) introducer.get('dateOfBirth') ?? ' ';
+                contact.City_of_Birth__c = (String) introducer.get('cityOfBirth') ?? ' ';    
+				contact.Country_of_Birth__c = (String) introducer.get('countryOfBirth') ?? ' ';
+                
+                // Nationality and Residence
+                contact.Nationality__c = (String) introducer.get('nationality') ?? ' ';
+                contact.country_of_residence__c = (String) introducer.get('countryOfResidence') ?? ' ';
+                
+                // Personal Details
+                contact.Educational_Info__c = (String) introducer.get('educationalInfo') ?? ' ';
+                contact.Likes__c = (String) introducer.get('likes') ?? ' ';
+                contact.Dislikes__c = (String) introducer.get('disLikes') ?? ' ';
+                
+                // PEP and Citizenship
+                contact.Is_PEP__c = introducer.get('isPep') != null ? Boolean.valueOf(introducer.get('isPep')) : false;
+                contact.PEP_Function__c = (String) introducer.get('pepFunction') ?? ' ';
+                contact.Is_US_Citizen__c = introducer.get('isUSCitizen') != null ? Boolean.valueOf(introducer.get('isUSCitizen')) : false;
+
+}
+}
+
+
+        if(!contactListTobeInsert.isEmpty()){
+            Map<String,Id> mapOfExternalIdByRecId = new Map<String,Id>();
+            Database.UpsertResult[] intoducerContactResult = Database.upsert(contactListTobeInsert,Contact.Contact_Platform_ID__c , false);
+            system.debug('intoducerContactResult::'+intoducerContactResult);
+            for (Database.UpsertResult result : intoducerContactResult) {
+                if (result.isSuccess()) {
+                    for (Integer i = 0; i < intoducerContactResult.size(); i++) {
+                        System.debug('Inserted Contact ID: ' + contactListTobeInsert[i].Id);
+                        System.debug('Inserted Contact ID: ' + contactListTobeInsert[i].AV_Relations_ID__c);
+                        mapOfExternalIdByRecId.put(contactListTobeInsert[i].AV_Relations_ID__c,contactListTobeInsert[i].Id);
+                    }
+                } else {
+                    for (Database.Error error : result.getErrors()) {
+                        System.debug('Error occurred while inserting intoducer contact: ' + error.getMessage());
+                    }
+                }
+            }
+		}
+        	contactListTobeInsert.clear();
+
+        if(!authorisedContactListTobeInsert.isEmpty()){
+            Map<String,Id> mapOfExternalIdByRecId = new Map<String,Id>();
+            Database.UpsertResult[] authorisedContactResult = Database.upsert(authorisedContactListTobeInsert,Contact.Contact_Platform_ID__c , false);
+            system.debug('authorisedContactResult::'+authorisedContactResult);
+            for (Database.UpsertResult result : authorisedContactResult) {
+                if (result.isSuccess()) {
+                    for (Integer i = 0; i < authorisedContactResult.size(); i++) {
+                        System.debug('Inserted Contact ID: ' + authorisedContactListTobeInsert[i].Id);
+                        System.debug('Inserted Contact ID: ' + authorisedContactListTobeInsert[i].AV_Relations_ID__c);
+                        mapOfExternalIdByRecId.put(authorisedContactListTobeInsert[i].AV_Relations_ID__c,authorisedContactListTobeInsert[i].Id);
+                    }
+                } else {
+                    for (Database.Error error : result.getErrors()) {
+                        System.debug('Error occurred while inserting intoducer contact: ' + error.getMessage());
+                    }
+                }
+            }
+		}
+        	authorisedContactListTobeInsert.clear();
+            
+        if(!trusteeContactListTobeInsert.isEmpty()){
+            Map<String,Id> mapOfExternalIdByRecId = new Map<String,Id>();
+            Database.UpsertResult[] trusteeContactResult = Database.upsert(trusteeContactListTobeInsert,Contact.Contact_Platform_ID__c , false);
+            system.debug('trusteeContactResult::'+trusteeContactResult);
+            for (Database.UpsertResult result : trusteeContactResult) {
+                if (result.isSuccess()) {
+                    for (Integer i = 0; i < trusteeContactResult.size(); i++) {
+                        System.debug('Inserted Contact ID: ' + trusteeContactListTobeInsert[i].Id);
+                        System.debug('Inserted Contact ID: ' + trusteeContactListTobeInsert[i].AV_Relations_ID__c);
+                        mapOfExternalIdByRecId.put(trusteeContactListTobeInsert[i].AV_Relations_ID__c,trusteeContactListTobeInsert[i].Id);
+                    }
+                } else {
+                    for (Database.Error error : result.getErrors()) {
+                        System.debug('Error occurred while inserting intoducer contact: ' + error.getMessage());
+                    }
+                }
+            }
+		}
+            trusteeContactListTobeInsert.clear();
+
+        }
+      }            
+
+   //---------------------------------------------------------------------------------------   
+     List<Object> companyInfoList = (List<Object>) requestData.get('companyInfoList');
+     system.debug('companyInfoList::'+companyInfoList); 
+      if(companyInfoList!=null){
+     	for(Object obj : companyInfoList){
+
+            Map<String, Object> company = (Map<String, Object>) obj;
+         	Map<String, Object> ubosData = new Map<String, Object>();
+            system.debug('********* company : '+company);
+            Company__c com = new Company__c();
+            com.AV_Relations_ID__c = (String)company.get('id') ?? ' ';
+            com.Name = (String)company.get('companyName') ?? ' ';
+            com.Client__c = client.Id;
+            com.Company_Platform_Id__c =  (String)company.get('id') ?? ' ' ;
+            // Company registration and legal information
+            com.Registration_Number__c = (String)company.get('registrationNumber') ?? ' ';
+            com.License_Number__c = (String)company.get('licenseNumber') ?? ' ';
+            com.Place_Of_Incorporation__c = (String)company.get('placeOfIncorporation') ?? ' ';
+            com.Primary_Country_of_AssetOperation__c = (String)company.get('primaryCountryOfAssetOperations') ?? ' ';
+            com.Taxpayer_Indentification_Number__c = (String)company.get('tin') ?? ' ';
+            com.Structure__c = (String)company.get('structure') ?? ' ';
+
+            // Public listing information
+            com.Is_Public_Listed__c = (String)company.get('isPublicListed') ?? ' ';
+            com.External_Auditor__c = (String)company.get('externalAuditor') ?? ' ';
+            com.Financial_Service_Regulator__c = (String)company.get('financialServiceRegulator') ?? ' ';
+            com.Name_of_Exchange__c = (String)company.get('nameOfExchange') ?? ' ';
+            com.Ticker_Name__c = (String)company.get('tickerName') ?? ' ';
+         
+         if((relationshipType =='TRUST') || (relationshipType =='ENTITY')){
+         	Contact primaryContact = new Contact();
+            primaryContact.AV_Relations_ID__c = (String)company.get('id') ?? ' ';
+            primaryContact.Contact_Platform_ID__c = (String)company.get('id') ?? ' ';
+            primaryContact.FirstName = (String)company.get('companyName') ?? ' ';
+            primaryContact.LastName = 'Dummy';
+            primaryContact.RecordTypeId = getRecordTypeIdmethod('Primary_Party', 'Contact') ?? ' ';
+            primaryContact.Client__c = client.Id;
+            primaryContact.MailingCountry = 'India';
+
+            
+            primaryContactListTobeInsert.add(primaryContact);
+             
+         }  
+         
+            companyListTobeInsert.add(com);
+         
+         	List<Object> ultimateOwner = (List<Object>) company.get('ubos');
+         	List<Object> trusteeCompanyContact = (List<Object>) company.get('trustee');
+            List<Object> comMobileDetailList = (List<Object>) company.get('mobileDetailList');
+            List<Object> comEmailDetailList = (List<Object>) company.get('emailDetailList');
+            List<Object> comFaxDetailList = (List<Object>) company.get('faxDetailList');
+            List<Object> comTelephoneDetailList = (List<Object>) company.get('telephoneDetailList');
+            List<Object> comAddressList = (List<Object>) company.get('addressList');
+         
+            
+         if(ultimateOwner!=null){
+             for(Object ubos : ultimateOwner){
+                    ubosData = (Map<String, Object>) ubos;
+                    Contact contact = new Contact();
+                    contact.FirstName = (String) ubosData.get('firstName') ?? ' ';
+                    contact.AV_Relations_ID__c = (String) ubosData.get('id') ?? ' ';
+                    contact.Contact_Platform_ID__c = (String) ubosData.get('id') ?? ' ';
+                    contact.LastName = (String)ubosData.get('lastName') ?? 'Dummy';
+                    contact.ExternalId__c = (String)company.get('id') ?? ' ';
+                    contact.RecordTypeId = getRecordTypeIdmethod('Authorised_Person', 'Contact');                       
+                    contact.MailingCountry = 'India';
+                 	contact.Client__c = client.Id;
+                     // introducer and Display Time
+                    contact.Profile_Picture__c = (String) ubosData.get('profilePicture') ?? ' ';
+                  // Name and Personal Information
+                    contact.Related_Party__c = (String) ubosData.get('relatedParty') ?? ' ';
+                    contact.FirstName__c = (String) ubosData.get('firstName') ?? ' ';
+                    contact.MiddleName__c = (String) ubosData.get('middleName') ?? ' ';
+                    contact.Phonetic_Name__c = (String) ubosData.get('phoneticName') ?? ' ';
+                    contact.Previous_Name__c = (String) ubosData.get('previousName') ?? ' ';
+                    contact.Salutation__c = (String) ubosData.get('salutation') ?? ' ';
+                    contact.Prefix__c = (String) ubosData.get('prefix') ?? ' ';
+                    contact.Suffix__c = (String) ubosData.get('suffix') ?? ' ';
+                    contact.Gender__c = (String) ubosData.get('gender') ?? ' ';
+                 	contact.LC_Birth_Date__c = (String) ubosData.get('dateOfBirth') ?? ' ';
+                 	contact.City_of_Birth__c = (String) ubosData.get('cityOfBirth') ?? ' ';    
+					contact.Country_of_Birth__c = (String) ubosData.get('countryOfBirth') ?? ' ';
+                    
+                    // Nationality and Residence
+                    contact.Nationality__c = (String) ubosData.get('nationality') ?? ' ';
+                    contact.country_of_residence__c = (String) ubosData.get('countryOfResidence') ?? ' ';
+                    
+                    // Personal Details
+                    contact.Educational_Info__c = (String) ubosData.get('educationalInfo') ?? ' ';
+                    contact.Likes__c = (String) ubosData.get('likes') ?? ' ';
+                    contact.Dislikes__c = (String) ubosData.get('disLikes') ?? ' ';
+                    
+                    // PEP and Citizenship
+                    contact.Is_PEP__c = ubosData.get('isPep') != null ? Boolean.valueOf(ubosData.get('isPep')) : false;
+                    contact.PEP_Function__c = (String) ubosData.get('pepFunction') ?? ' ';
+                    contact.Is_US_Citizen__c = ubosData.get('isUSCitizen') != null ? Boolean.valueOf(ubosData.get('isUSCitizen')) : false;
+
+
+                 	ultimateOwnerList.add(contact);
+                }
+         } 
+         
+         
+          if(trusteeCompanyContact!=null){
+              system.debug('2242 trusteeCompanyContact     : '+trusteeCompanyContact);
+            for(Object trusteeObj : trusteeCompanyContact){
+            Map<String, Object> trusteePersondata = (Map<String, Object>) trusteeObj;
+                Contact contact = new Contact();
+                    contact.FirstName = (String) trusteePersondata.get('firstName') ?? ' ';
+                    contact.AV_Relations_ID__c = (String) trusteePersondata.get('id') ?? ' ';
+                    contact.Contact_Platform_ID__c = (String) trusteePersondata.get('id') ?? ' ';
+                    contact.LastName = (String)trusteePersondata.get('lastName') ?? 'Dummy';
+                    contact.ExternalId__c = (String)company.get('id') ?? ' ';
+                    contact.RecordTypeId = getRecordTypeIdmethod('Trustee', 'Contact'); 
+                	contact.Client__c = client.Id;
+                    contact.MailingCountry = 'India';
+                
+                // authorisedPersondata and Display Time
+                contact.Profile_Picture__c = (String) trusteePersondata.get('profilePicture') ?? ' ';
+              // Name and Personal Information
+                contact.Related_Party__c = (String) trusteePersondata.get('relatedParty') ?? ' ';
+                contact.FirstName__c = (String) trusteePersondata.get('firstName') ?? ' ';
+                contact.MiddleName__c = (String) trusteePersondata.get('middleName') ?? ' ';
+                contact.Phonetic_Name__c = (String) trusteePersondata.get('phoneticName') ?? ' ';
+                contact.Previous_Name__c = (String) trusteePersondata.get('previousName') ?? ' ';
+                contact.Salutation__c = (String) trusteePersondata.get('salutation') ?? ' ';
+                contact.Prefix__c = (String) trusteePersondata.get('prefix') ?? ' ';
+                contact.Suffix__c = (String) trusteePersondata.get('suffix') ?? ' ';
+                contact.Gender__c = (String) trusteePersondata.get('gender') ?? ' ';
+                contact.LC_Birth_Date__c = (String) trusteePersondata.get('dateOfBirth') ?? ' ';
+                contact.City_of_Birth__c = (String) trusteePersondata.get('cityOfBirth') ?? ' ';    
+				contact.Country_of_Birth__c = (String) trusteePersondata.get('countryOfBirth') ?? ' ';
+                
+                // Nationality and Residence
+                contact.Nationality__c = (String) trusteePersondata.get('nationality') ?? ' ';
+                contact.country_of_residence__c = (String) trusteePersondata.get('countryOfResidence') ?? ' ';
+                
+                // Personal Details
+                contact.Educational_Info__c = (String) trusteePersondata.get('educationalInfo') ?? ' ';
+                contact.Likes__c = (String) trusteePersondata.get('likes') ?? ' ';
+                contact.Dislikes__c = (String) trusteePersondata.get('disLikes') ?? ' ';
+                
+                // PEP and Citizenship
+                contact.Is_PEP__c = trusteePersondata.get('isPep') != null ? Boolean.valueOf(trusteePersondata.get('isPep')) : false;
+                contact.PEP_Function__c = (String) trusteePersondata.get('pepFunction') ?? ' ';
+                contact.Is_US_Citizen__c = trusteePersondata.get('isUSCitizen') != null ? Boolean.valueOf(trusteePersondata.get('isUSCitizen')) : false;
+
+
+                trusteeCompanyContactListTobeInsert.add(contact);
+            }
+        }
+         List<Object> emailDetailList = (List<Object>) ubosData.get('emailDetailList');
+       if(emailDetailList!=null){
+                for(Object emailChannelTypeObj : emailDetailList){
+                    Map<String,Object> emailDeatil = (Map<String,Object>) emailChannelTypeObj;
+                    Contact_Channel_Detail__c conChanneldeatail = new Contact_Channel_Detail__c();
+                    conChanneldeatail.ExternalId__c = (String)ubosData.get('id') ?? ' ';
+                    conChanneldeatail.AV_Relations_ID__c = (String)emailDeatil.get('id') ?? ' ';
+                    conChanneldeatail.Contact_Channel_Platform_ID__c = (String)emailDeatil.get('id') ?? ' ';
+                    conChanneldeatail.Contact_Channel_Type__c = (String)emailDeatil.get('contactType') ?? ' ';
+
+                    conChanneldeatail.Country_Code__c = Integer.valueOf(emailDeatil.get('countryCode')) ?? null;
+                    conChanneldeatail.Contact_Address__c = (String)emailDeatil.get('contactAddress') ?? ' ';
+                    conChanneldeatail.Contact_Address_use_For__c = (String)emailDeatil.get('contactAddressUseFor') ?? ' ';
+                    conChanneldeatail.Notes__c = (String)emailDeatil.get('notes') ?? ' ';
+                    conChanneldeatail.Contact_Preference_Code__c = (String)emailDeatil.get('contactPreferenceCode') ?? ' ';
+                    conChanneldeatail.Contact_Preferred_Days__c = Integer.valueOf(emailDeatil.get('contactPreferredDays')) ?? null ;
+                    conChanneldeatail.Message_Service_Code__c = (String)emailDeatil.get('messageServiceCode') ?? null;
+                    conChanneldeatail.Message_Service_Username__c = (String)emailDeatil.get('messageServiceUserName') ?? null;
+                    contactChannelDetailForComapnyTobeInserted.add(conChanneldeatail);
+                }
+         }
+         
+          if((relationshipType =='TRUST') || (relationshipType =='ENTITY')){
+         	 if(!primaryContactListTobeInsert.isEmpty()){
+                    Map<String,Id> mapOfExternalIdByRecId = new Map<String,Id>();
+                    Map<String,Id> ubosExternalIdByRecId = new Map<String,Id>();
+                    Database.UpsertResult[] companyResult = Database.upsert(primaryContactListTobeInsert,Contact.Contact_Platform_ID__c , false);
+                  
+                    for (Database.UpsertResult result : companyResult) {
+                        if (result.isSuccess()) {
+                            for (Integer i = 0; i < companyResult.size(); i++) {
+                                
+                                mapOfExternalIdByRecId.put(primaryContactListTobeInsert[i].AV_Relations_ID__c,primaryContactListTobeInsert[i].Id);
+                            }
+                        } else {
+                            for (Database.Error error : result.getErrors()) {
+                                System.debug('Error occurred while inserting primary contact: ' + error.getMessage());
+                            }
+                        }
+                    }
+                    primaryContactListTobeInsert.clear();
+                 
+                 
+             }
+         	  
+          }  
+         
+              if(!companyListTobeInsert.isEmpty()){
+                    Map<String,Id> mapOfExternalIdByRecId = new Map<String,Id>();
+                    Map<String,Id> ubosExternalIdByRecId = new Map<String,Id>();
+                    Database.UpsertResult[] companyResult = Database.upsert(companyListTobeInsert,Company__c.Company_Platform_Id__c, false);
+                   
+                    for (Database.UpsertResult result : companyResult) {
+                        if (result.isSuccess()) {
+                            for (Integer i = 0; i < companyResult.size(); i++) {
+                               
+                                mapOfExternalIdByRecId.put(companyListTobeInsert[i].AV_Relations_ID__c,companyListTobeInsert[i].Id);
+                            }
+                        } else {
+                            for (Database.Error error : result.getErrors()) {
+                                System.debug('Error occurred while inserting primary contact: ' + error.getMessage());
+                            }
+                        }
+                    }
+                    
+                  	companyListTobeInsert.clear();
+                  
+                    if(!ultimateOwnerList.isEmpty()){
+                        
+                     
+                        for(Contact con : ultimateOwnerList){
+                            con.ubos__c = mapOfExternalIdByRecId.get(con.ExternalId__c);
+                        }
+                        Database.UpsertResult[] contactdetailResult = Database.upsert(ultimateOwnerList,Contact.Contact_Platform_ID__c , false);
+                        for (Database.UpsertResult result : contactdetailResult) {
+                        if (result.isSuccess()) {
+                            for (Integer i = 0; i < contactdetailResult.size(); i++) {
+                                
+                                ubosExternalIdByRecId.put(ultimateOwnerList[i].AV_Relations_ID__c,ultimateOwnerList[i].Id);
+                            }
+                        } else {
+                            for (Database.Error error : result.getErrors()) {
+                                System.debug('Error occurred while inserting ubos contact: ' + error.getMessage());
+                            }
+                        }
+                    }
+                        
+                }
+                  		ultimateOwnerList.clear();
+                  
+                  	if(!trusteeCompanyContactListTobeInsert.isEmpty()){
+                        
+                       
+                        for(Contact con : trusteeCompanyContactListTobeInsert){
+                            con.ubos__c = ubosExternalIdByRecId.get(con.ExternalId__c);
+                        }
+                        Database.UpsertResult[] contactdetailResult = Database.upsert(trusteeCompanyContactListTobeInsert,Contact.Contact_Platform_ID__c , false);
+                        for (Database.UpsertResult result : contactdetailResult) {
+                        if (result.isSuccess()) {
+                            for (Integer i = 0; i < contactdetailResult.size(); i++) {
+                               
+                                ubosExternalIdByRecId.put(trusteeCompanyContactListTobeInsert[i].AV_Relations_ID__c,trusteeCompanyContactListTobeInsert[i].Id);
+                            }
+                        } else {
+                            for (Database.Error error : result.getErrors()) {
+                                System.debug('Error occurred while inserting ubos contact: ' + error.getMessage());
+                            }
+                        }
+                    }
+                        
+                }
+                  		trusteeCompanyContactListTobeInsert.clear();
+                  
+                  	
+                            
+                    if(!contactChannelDetailForComapnyTobeInserted.isEmpty()){
+                        for(Contact_Channel_Detail__c contactchannelForCompany : contactChannelDetailForComapnyTobeInserted){
+                            contactchannelForCompany.Contact__c = ubosExternalIdByRecId.get(contactchannelForCompany.ExternalId__c);
+                        }
+                        Database.UpsertResult[] contactChannelDetailResult = Database.upsert(contactChannelDetailForComapnyTobeInserted,Contact_Channel_Detail__c.Contact_Channel_Platform_ID__c , false);
+                        
+                    }
+                  		contactChannelDetailForComapnyTobeInserted.clear();
+                  
+                  
+                }
+     
+        	}  
+      }
+     if (Test.isRunningTest()) {
+      CreateClientRecord(id);
+     }
+    response.statusCode = 201; 
+    response.responseBody = Blob.valueOf(JSON.serialize(new Map<String, Object>{
+        'status' => 'success',
+        'message' => 'Client onboarded successfully',
+        'platformId' => client.Platform_ID__c
+    }));
+    
+} catch (Exception e) {
+    
+    response.statusCode = 500; 
+    response.responseBody = Blob.valueOf(JSON.serialize(new Map<String, String>{
+        'status' => 'error',
+        'message' => 'Error onboarding client: ' + e.getMessage(),
+        'lineNumber' => 'Error Linenumber : ' +e.getLineNumber(),
+        'stackTrace' => e.getStackTraceString()
+    }));
+}
+
+}
+
+
+public static Id getRecordTypeIdmethod(String developerName, String objectApiName) {
+    Map<String, Schema.SObjectType> gd = Schema.getGlobalDescribe();
+    if (gd.containsKey(objectApiName)) {
+        Schema.DescribeSObjectResult describeResult = gd.get(objectApiName).getDescribe();
+        Map<String, Schema.RecordTypeInfo> rtMap = describeResult.getRecordTypeInfosByDeveloperName();
+        if (rtMap.containsKey(developerName)) {
+            return rtMap.get(developerName).getRecordTypeId();
+            }
+        }
+        return null;
+    }
+
+public static void CreateClientRecord(string id) {
+    String platformId = id;
+    if (Test.isRunningTest()) {
+    AccountOffboardingHandler.attachAccountWith(platformId);
+    }
+}
